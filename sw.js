@@ -1,0 +1,37 @@
+// Offline-Modus: alle Dateien der App liegen nach dem ersten Besuch auf dem Gerät.
+// Nach jeder Änderung an der App ./neue-version.sh ausführen, damit Geräte die neue Fassung laden.
+const VERSION = 'inkleaf-e20738018c';
+const CORE = [
+  './', 'index.html', 'manifest.webmanifest', 'css/app.css',
+  'js/main.js', 'js/db.js', 'js/model.js', 'js/render.js', 'js/pdfdocs.js', 'js/pdfexport.js',
+  'js/store.js', 'js/ui.js', 'js/shapes.js', 'js/editor.js', 'js/library.js',
+  'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs',
+  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/maskable-512.png',
+];
+
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(VERSION).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));
+});
+
+self.addEventListener('activate', e => {
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+});
+
+self.addEventListener('fetch', e => {
+  const req = e.request;
+  if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+  e.respondWith((async () => {
+    const cache = await caches.open(VERSION);
+    const hit = await cache.match(req, { ignoreSearch: true }) || (req.mode === 'navigate' && await cache.match('index.html'));
+    if (hit) return hit;
+    try {
+      const res = await fetch(req);
+      // Schriften und Zeichentabellen für PDFs erst bei Bedarf laden und dann behalten
+      if (res.ok) cache.put(req, res.clone());
+      return res;
+    } catch (err) {
+      if (req.mode === 'navigate') return cache.match('index.html');
+      throw err;
+    }
+  })());
+});

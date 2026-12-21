@@ -1,0 +1,60 @@
+# Inkleaf – die iPad-Version von Blattwerk
+
+Inkleaf ist die Web-App-Version der Mac-App Blattwerk. Sie läuft in Safari auf dem iPad mit dem Apple Pencil, auch ohne Internet.
+Alles wird nur auf dem Gerät gespeichert, es gibt kein Konto und keinen Server.
+
+## Was drin ist
+
+- **Bibliothek:** Hefte, Fächer, Favoriten, Papierkorb (wiederherstellbar), Suche über Titel, getippten Text und Text in PDFs (springt direkt zur Seite), Sortierung.
+- **Hefte:** A4-Seiten mit Papier Blanko, Liniert, Kariert, Gepunktet und Cornell. Seiten hinzufügen, löschen, duplizieren, verschieben, Papier ändern, Lesezeichen.
+- **Apple Pencil:** Stift mit Druckempfindlichkeit, Textmarker (liegt immer unter der Schrift), Radierer („Ganze Striche“, „Genau“, „Nur Textmarker“), Lasso (verschieben, größer ziehen, umfärben, kopieren, löschen), Formen. Hältst du einen Strich am Ende kurz still, wird daraus eine gerade Linie, ein Kreis, eine Ellipse, ein Dreieck oder ein Rechteck. Rückgängig und Wiederholen.
+- **Nur der Stift zeichnet.** Mit einem Finger scrollst du, mit zwei Fingern zoomst du. Ohne Stift oder am Mac schaltet die Hand oben rechts das Zeichnen mit Finger oder Maus ein.
+- **Text:** Textfelder in vier Größen und allen Farben. Auf dem iPad kann man mit dem Pencil hineinschreiben, iPadOS macht daraus Text (Scribble).
+- **PDF:** Arbeitsblätter importieren und darauf schreiben, PDF-Seiten in ein Heft einfügen, Bilder einfügen. „Als PDF teilen“ öffnet auf dem iPad das Teilen-Menü (AirDrop, Mail, Dateien).
+- **Austausch mit dem Mac:** „Als Inkleaf-Datei sichern“ erzeugt eine `.inkleaf`-Datei. Darin steht das Heft im gleichen JSON-Aufbau wie `heft.json` der Mac-App, dazu die PDFs. „Alles sichern“ macht eine Sicherung der ganzen Bibliothek. „Datei öffnen“ liest beides wieder ein, außerdem eine `heft.json` direkt vom Mac und ältere `.blattwerk`-Dateien.
+- **Offline und Home-Bildschirm:** Nach dem ersten Öffnen läuft alles ohne Internet. Über „Teilen → Zum Home-Bildschirm“ bekommt man ein eigenes Symbol und Vollbild.
+
+## Weitergeben: so bekommt dein Freund einen Link
+
+Die App ist nur ein Ordner (`Blattwerk-Web`) mit Dateien. Sie muss auf irgendeinen kostenlosen Webspace. Am einfachsten geht das so:
+
+**GitHub Pages (empfohlen, kostenlos, bleibt dauerhaft):**
+Den Inhalt dieses Ordners in ein öffentliches GitHub-Repository legen und dort „Pages“ einschalten. Der Link sieht dann so aus: `https://<github-name>.github.io/inkleaf/`. Claude kann das mit dem auf diesem Mac angemeldeten GitHub-Konto übernehmen. Der Programmcode ist dann öffentlich sichtbar, die Hefte deines Freundes nicht (die bleiben auf seinem iPad).
+
+**Netlify Drop (ohne GitHub):**
+1. app.netlify.com/drop öffnen und ein kostenloses Konto anlegen (ohne Konto wird die Seite nach kurzer Zeit wieder gelöscht).
+2. Den Ordner `Blattwerk-Web` in das Fenster ziehen.
+3. Netlify zeigt einen Link wie `https://irgendwas.netlify.app`. Den kannst du unter „Site settings“ umbenennen.
+
+## Für deinen Freund
+
+1. Den Link in **Safari** öffnen.
+2. Oben auf das Teilen-Symbol tippen, dann **„Zum Home-Bildschirm“**.
+3. Inkleaf ab jetzt immer über das neue Symbol öffnen.
+
+Wichtig: Nur so bleiben die Hefte sicher gespeichert. Safari löscht Daten von Webseiten, die man 7 Tage lang nicht im Browser öffnet, nicht aber von Apps auf dem Home-Bildschirm.
+Ab und zu „Alles sichern“ antippen und die Datei in der Dateien-App oder in iCloud ablegen.
+
+## Nach Änderungen
+
+Wenn sich Dateien der App ändern, vor dem Hochladen `./neue-version.sh` ausführen. Dann holen sich die iPads beim nächsten Öffnen die neue Fassung.
+
+## Aufbau
+
+- `index.html`, `css/app.css`: Oberfläche
+- `js/main.js`: Start und Navigation
+- `js/library.js`: Bibliothek
+- `js/editor.js`: Heft-Editor (Stift, Radierer, Lasso, Text, Zoom, Seiten)
+- `js/model.js`: Heft-Modell und Umwandlung ins Mac-Format (Swift `JSONEncoder`: Punkte als `[x,y]`, Rechtecke als `[[x,y],[b,h]]`, Datum als Sekunden seit 2001, Text als RTF)
+- `js/render.js`, `js/shapes.js`: Zeichnen, Papier, Formerkennung
+- `js/pdfdocs.js`, `js/pdfexport.js`: PDF lesen (pdf.js) und PDF schreiben (eigener Schreiber, Striche und Text als Vektoren)
+- `js/store.js`, `js/db.js`: Speichern in IndexedDB, Import und Export
+- `sw.js`, `manifest.webmanifest`, `icons/`: Offline-Modus und Home-Bildschirm
+- `vendor/pdfjs/`: pdf.js 4.10.38 (Apache-2.0, siehe `vendor/pdfjs/LICENSE`)
+
+## Bekannte Grenzen
+
+- Druckstärke wird gespeichert. Die Mac-App kennt dieses Feld aber noch nicht und zeigt solche Striche mit gleichmäßiger Breite an.
+- Die Mac-App Blattwerk kann `.inkleaf`-Dateien noch nicht öffnen. Dafür braucht sie eine Importfunktion, die `notebook` als `heft.json` und `files` als Dateien in den Heft-Ordner schreibt.
+- Im PDF-Export sind importierte Arbeitsblätter ein hochaufgelöstes Bild. Eigene Striche und getippter Text bleiben scharf.
+- Keine Handschrifterkennung für die Suche wie am Mac. Mit dem Pencil kann man aber in Textfelder schreiben.

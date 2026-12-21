@@ -1,0 +1,20 @@
+{
+  "name": "Inkleaf",
+  "short_name": "Inkleaf",
+  "description": "Notizen mit dem Apple Pencil, Hefte, Fächer und PDF-Arbeitsblätter. Läuft offline.",
+  "lang": "de",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#174a37",
+  "theme_color": "#174a37",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "file_handlers": [
+    { "action": "./", "accept": { "application/json": [".inkleaf", ".blattwerk"] } }
+  ]
+}

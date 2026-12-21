@@ -1,0 +1,367 @@
+// Die Bibliothek: Fächer, Hefte, Suche, Import und Sicherung.
+import { lib } from './store.js';
+import { COVERS, PAPERS, css, rgbaToHex, searchText } from './model.js';
+import { exportPDF } from './pdfexport.js';
+import { icon, esc, h, $, $$, toast, dialog, confirmDialog, menu, pickFiles, shareFile, busy } from './ui.js';
+import { paperChip } from './editor.js';
+import { usage } from './db.js';
+
+export class Library {
+  constructor(root, { open }) {
+    this.root = root;
+    this.open = open;
+    this.section = sessionStorage.getItem('inkleaf.fach') || 'alle';
+    this.query = '';
+    this.sort = localStorage.getItem('inkleaf.sortierung') || 'zuletzt';
+    this.build();
+    this.off = lib.onChange(() => this.render());
+    this.render();
+  }
+
+  build() {
+    this.root.innerHTML = '';
+    this.el = h(`<section class="library">
+      <aside class="side">
+        <div class="brand"><img src="icons/icon-192.png" alt=""><span>Inkleaf</span></div>
+        <nav class="sections" aria-label="Fächer"></nav>
+        <div class="side-foot">
+          <button class="side-link" data-a="backup">${icon('download')}Alles sichern</button>
+          <button class="side-link" data-a="help">${icon('info')}So funktioniert’s</button>
+          <p class="storage muted"></p>
+        </div>
+      </aside>
+      <main class="shelf">
+        <header class="shelf-top">
+          <h1 class="shelf-title"></h1>
+          <label class="search">${icon('search')}<input type="search" placeholder="Hefte, Text und PDFs durchsuchen" aria-label="Suchen" enterkeyhint="search"></label>
+          <div class="shelf-actions">
+            <button class="btn ghost" data-a="import-pdf">${icon('file')}<span>PDF importieren</span></button>
+            <button class="btn ghost" data-a="open-file" title="Inkleaf-Datei öffnen (vom Mac oder einer Sicherung)">${icon('folder')}<span>Datei öffnen</span></button>
+            <button class="btn primary" data-a="new">${icon('plus')}<span>Neues Heft</span></button>
+          </div>
+        </header>
+        <div class="install-hint" hidden></div>
+        <div class="shelf-bar"><span class="count muted"></span>
+          <select class="sort" aria-label="Sortierung">
+            <option value="zuletzt">Zuletzt bearbeitet</option><option value="name">Name</option><option value="erstellt">Erstellt</option>
+          </select></div>
+        <div class="grid" role="list"></div>
+        <div class="results" hidden></div>
+      </main>
+    </section>`);
+    this.root.append(this.el);
+    $('.sort', this.el).value = this.sort;
+    $('.sort', this.el).addEventListener('change', e => { this.sort = e.target.value; localStorage.setItem('inkleaf.sortierung', this.sort); this.render(); });
+    const inp = $('.search input', this.el);
+    inp.addEventListener('input', () => { this.query = inp.value.trim(); this.render(); });
+    this.el.addEventListener('click', e => this.onClick(e));
+    this.el.addEventListener('dragover', e => { e.preventDefault(); });
+    this.el.addEventListener('drop', e => { e.preventDefault(); this.importFiles([...e.dataTransfer.files]); });
+    this.installHint();
+    this.storage();
+  }
+
+  async storage() {
+    const u = await usage();
+    if (!u) return;
+    const mb = v => (v / 1048576).toFixed(v < 10485760 ? 1 : 0).replace('.', ',');
+    $('.storage', this.el).textContent = `${mb(u.usage)} MB von ${(u.quota / 1073741824).toFixed(0)} GB belegt · alles nur auf diesem Gerät`;
+  }
+
+  installHint() {
+    const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+    const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (standalone || !ios || localStorage.getItem('inkleaf.hinweis-weg')) return;
+    const el = $('.install-hint', this.el);
+    el.hidden = false;
+    el.innerHTML = `${icon('share')}<div><strong>Inkleaf wie eine App benutzen:</strong> In Safari oben auf ${icon('share', 'inline')} „Teilen“ tippen, dann „Zum Home-Bildschirm“. So bleiben deine Hefte sicher gespeichert und Inkleaf läuft auch ohne Internet.</div><button class="icon-btn" data-a="hint-x" aria-label="Hinweis schließen">${icon('close')}</button>`;
+  }
+
+  // ---------- Anzeige ----------
+  visible() {
+    let list = lib.notebooks;
+    const s = this.section;
+    if (s === 'papierkorb') list = list.filter(n => n.trashed);
+    else {
+      list = list.filter(n => !n.trashed);
+      if (s === 'favoriten') list = list.filter(n => n.favorite);
+      else if (s !== 'alle') list = list.filter(n => n.folder === s);
+    }
+    const by = { zuletzt: (a, b) => b.modified - a.modified, erstellt: (a, b) => b.created - a.created, name: (a, b) => a.title.localeCompare(b.title, 'de', { numeric: true }) }[this.sort];
+    return list.slice().sort(by);
+  }
+
+  sectionName(s = this.section) {
+    if (s === 'alle') return 'Alle Hefte';
+    if (s === 'favoriten') return 'Favoriten';
+    if (s === 'papierkorb') return 'Papierkorb';
+    return lib.folders.find(f => f.id === s)?.name || 'Alle Hefte';
+  }
+
+  render() {
+    if (this.section !== 'alle' && this.section !== 'favoriten' && this.section !== 'papierkorb' && !lib.folders.some(f => f.id === this.section)) this.section = 'alle';
+    sessionStorage.setItem('inkleaf.fach', this.section);
+    const live = lib.notebooks.filter(n => !n.trashed);
+    const count = s => s === 'alle' ? live.length : s === 'favoriten' ? live.filter(n => n.favorite).length : s === 'papierkorb' ? lib.notebooks.length - live.length : live.filter(n => n.folder === s).length;
+    const item = (id, name, ic, color) => `<button class="sec ${this.section === id ? 'on' : ''}" data-sec="${esc(id)}">${color ? `<i class="dot" style="--c:${css(color)}"></i>` : icon(ic)}<span>${esc(name)}</span><small>${count(id)}</small></button>`;
+    $('.sections', this.el).innerHTML = `
+      ${item('alle', 'Alle Hefte', 'pages')}
+      ${item('favoriten', 'Favoriten', 'star')}
+      <div class="sec-head"><span>Fächer</span><button class="mini" data-a="new-folder" aria-label="Neues Fach">${icon('plus')}</button></div>
+      ${lib.folders.map(f => item(f.id, f.name, 'folder', f.color)).join('') || '<p class="muted tiny">Noch keine Fächer. Lege z. B. „Mathe“ oder „Bio“ an.</p>'}
+      <div class="sec-gap"></div>
+      ${item('papierkorb', 'Papierkorb', 'trash')}`;
+
+    const folder = lib.folders.find(f => f.id === this.section);
+    $('.shelf-title', this.el).innerHTML = esc(this.sectionName()) + (folder ? ` <button class="mini" data-a="folder-menu" aria-label="Fach bearbeiten">${icon('more')}</button>` : '');
+
+    const grid = $('.grid', this.el), results = $('.results', this.el);
+    if (this.query) {
+      grid.hidden = true; results.hidden = false;
+      $('.shelf-bar', this.el).hidden = true;
+      this.renderResults(results);
+      return;
+    }
+    grid.hidden = false; results.hidden = true;
+    $('.shelf-bar', this.el).hidden = false;
+    const list = this.visible();
+    $('.count', this.el).textContent = list.length === 1 ? '1 Heft' : `${list.length} Hefte`;
+    if (!list.length) {
+      grid.innerHTML = this.section === 'papierkorb'
+        ? `<div class="empty">${icon('trash')}<p>Der Papierkorb ist leer.</p></div>`
+        : `<div class="empty">${icon('pages')}<p>Hier ist noch nichts. Lege ein neues Heft an oder importiere ein Arbeitsblatt als PDF.</p>
+           <div class="row"><button class="btn primary" data-a="new">${icon('plus')}Neues Heft</button><button class="btn ghost" data-a="import-pdf">${icon('file')}PDF importieren</button></div></div>`;
+      return;
+    }
+    grid.innerHTML = list.map(nb => this.card(nb)).join('');
+    if (this.section === 'papierkorb') grid.insertAdjacentHTML('afterbegin', `<div class="trash-bar"><span class="muted">Hefte im Papierkorb kannst du wiederherstellen.</span><button class="btn ghost danger" data-a="empty-trash">${icon('trash')}Papierkorb leeren</button></div>`);
+  }
+
+  card(nb) {
+    const t = lib.thumbs.get(nb.id);
+    const folder = lib.folders.find(f => f.id === nb.folder);
+    const d = new Date(nb.modified);
+    const today = new Date().toDateString() === d.toDateString();
+    const when = today ? 'heute, ' + d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('de-DE', { day: 'numeric', month: 'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+    return `<div class="card" role="listitem" data-id="${nb.id}">
+      <button class="cover" data-open="${nb.id}" style="--c:${css(nb.cover)}" aria-label="${esc(nb.title)} öffnen">
+        <span class="spine"></span>
+        ${t ? `<img src="${t}" alt="" loading="lazy">` : '<span class="blank"></span>'}
+        ${nb.favorite ? `<span class="fav">${icon('star')}</span>` : ''}
+      </button>
+      <div class="meta">
+        <div><strong>${esc(nb.title)}</strong>
+        <small>${when} · ${nb.pages.length} S.${folder && this.section !== folder.id ? ' · ' + esc(folder.name) : ''}</small></div>
+        <button class="mini" data-card="${nb.id}" aria-label="Aktionen für ${esc(nb.title)}">${icon('more')}</button>
+      </div>
+    </div>`;
+  }
+
+  renderResults(el) {
+    const q = this.query.toLocaleLowerCase('de');
+    const out = [];
+    for (const nb of lib.notebooks) {
+      if (nb.trashed) continue;
+      if (nb.title.toLocaleLowerCase('de').includes(q)) out.push({ nb, page: 0, snip: null, title: true });
+      searchText(nb).forEach((txt, i) => {
+        const low = txt.toLocaleLowerCase('de');
+        const k = low.indexOf(q);
+        if (k < 0) return;
+        const a = Math.max(0, k - 50), b = Math.min(txt.length, k + q.length + 70);
+        out.push({ nb, page: i, snip: [(a ? '…' : '') + txt.slice(a, k), txt.slice(k, k + q.length), txt.slice(k + q.length, b) + (b < txt.length ? '…' : '')] });
+      });
+    }
+    el.innerHTML = out.length
+      ? `<p class="muted">${out.length} Treffer für „${esc(this.query)}“</p>` + out.slice(0, 200).map(r => `
+        <button class="hit" data-open="${r.nb.id}" data-page="${r.page}">
+          <i class="dot" style="--c:${css(r.nb.cover)}"></i>
+          <span><strong>${esc(r.nb.title)}</strong>${r.title ? '<small>Titel</small>' : `<small>Seite ${r.page + 1}</small>`}
+          ${r.snip ? `<em>${esc(r.snip[0])}<mark>${esc(r.snip[1])}</mark>${esc(r.snip[2])}</em>` : ''}</span>
+        </button>`).join('')
+      : `<div class="empty">${icon('search')}<p>Nichts gefunden für „${esc(this.query)}“. Gesucht wird in Titeln, getipptem Text und im Text von PDFs.</p></div>`;
+  }
+
+  // ---------- Aktionen ----------
+  onClick(e) {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.sec) { this.section = b.dataset.sec; this.query = ''; $('.search input', this.el).value = ''; this.render(); return; }
+    if (b.dataset.open) {
+      const nb = lib.get(b.dataset.open);
+      if (nb?.trashed) { this.cardMenu(b, nb); return; }
+      if (nb) this.open(nb, +(b.dataset.page || 0));
+      return;
+    }
+    if (b.dataset.card) { this.cardMenu(b, lib.get(b.dataset.card)); return; }
+    switch (b.dataset.a) {
+      case 'new': this.newNotebook(); break;
+      case 'import-pdf': pickFiles('application/pdf,.pdf', true).then(fs => this.importFiles(fs)); break;
+      case 'open-file': pickFiles('.inkleaf,.blattwerk,.json,application/json,application/pdf', true).then(fs => this.importFiles(fs)); break;
+      case 'new-folder': this.newFolder(); break;
+      case 'folder-menu': this.folderMenu(b); break;
+      case 'backup': this.backup(); break;
+      case 'help': help(); break;
+      case 'empty-trash': this.emptyTrash(); break;
+      case 'hint-x': localStorage.setItem('inkleaf.hinweis-weg', '1'); $('.install-hint', this.el).hidden = true; break;
+    }
+  }
+
+  async newNotebook() {
+    const folder = lib.folders.some(f => f.id === this.section) ? this.section : '';
+    const r = await dialog({
+      title: 'Neues Heft',
+      fields: [
+        { id: 'title', label: 'Name', value: '', placeholder: 'z. B. Mathe – Funktionen' },
+        { id: 'paper', label: 'Papier', type: 'choice', value: localStorage.getItem('inkleaf.papier') || 'liniert', options: PAPERS.map(p => ({ value: p.id, html: paperChip(p) })) },
+        { id: 'cover', label: 'Einband', type: 'choice', value: rgbaToHex(COVERS[lib.notebooks.length % COVERS.length]), options: COVERS.map(c => ({ value: rgbaToHex(c), html: `<i class="dot big" style="--c:${css(c)}"></i>` })) },
+        { id: 'folder', label: 'Fach', type: 'select', value: folder, options: [{ value: '', label: 'Kein Fach' }, ...lib.folders.map(f => ({ value: f.id, label: f.name }))] },
+      ],
+      ok: 'Anlegen',
+    });
+    if (!r) return;
+    localStorage.setItem('inkleaf.papier', r.paper);
+    const nb = await lib.create({ title: r.title.trim() || 'Neues Heft', paper: r.paper, cover: COVERS.find(c => rgbaToHex(c) === r.cover) || COVERS[0], folder: r.folder || null });
+    this.open(nb, 0);
+  }
+
+  async importFiles(files) {
+    if (!files.length) return;
+    const folder = lib.folders.some(f => f.id === this.section) ? this.section : null;
+    const b = busy('Wird importiert …');
+    let n = 0, last = null;
+    const failed = [];
+    for (const f of files) {
+      b.set(`„${f.name}“ wird importiert …`);
+      try {
+        if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') { last = await lib.importPDF(f, folder); n++; }
+        else { const got = await lib.importFile(f); n += got.length; last = got[0]; }
+      } catch (e) { console.error(e); failed.push(f.name); }
+    }
+    b.done();
+    if (failed.length) toast('Nicht importiert: ' + failed.join(', '), 5000);
+    else if (n === 1 && last && files.length === 1 && /\.pdf$/i.test(files[0].name)) this.open(last, 0);
+    else if (n) toast(n === 1 ? '1 Heft importiert.' : `${n} Hefte importiert.`);
+  }
+
+  cardMenu(anchor, nb) {
+    if (!nb) return;
+    if (nb.trashed) {
+      menu(anchor, [
+        { label: 'Wiederherstellen', icon: 'restore', run: () => lib.update(nb, n => { n.trashed = false; }) },
+        { label: 'Endgültig löschen', icon: 'trash', danger: true, run: async () => { if (await confirmDialog(`„${nb.title}“ endgültig löschen?`, 'Das Heft und seine PDFs werden von diesem Gerät entfernt. Das lässt sich nicht rückgängig machen.')) lib.remove(nb); } },
+      ]);
+      return;
+    }
+    menu(anchor, [
+      { label: 'Öffnen', icon: 'pages', run: () => this.open(nb, 0) },
+      { label: nb.favorite ? 'Aus Favoriten entfernen' : 'Zu Favoriten', icon: 'star', run: () => lib.update(nb, n => { n.favorite = !n.favorite; }) },
+      { label: 'Umbenennen', icon: 'text', run: () => this.rename(nb) },
+      { label: 'Fach und Einband', icon: 'folder', run: () => this.moveTo(nb) },
+      { label: 'Duplizieren', icon: 'copy', run: () => lib.duplicate(nb).then(() => toast('Kopie angelegt.')) },
+      '-',
+      { label: 'Als PDF teilen', icon: 'share', run: () => this.sharePDF(nb) },
+      { label: 'Als Inkleaf-Datei sichern', icon: 'download', run: async () => shareFile(await lib.exportFile(nb)) },
+      '-',
+      { label: 'In den Papierkorb', icon: 'trash', danger: true, run: () => { lib.update(nb, n => { n.trashed = true; }); toast('Im Papierkorb. Dort kannst du es wiederherstellen.'); } },
+    ]);
+  }
+
+  async rename(nb) {
+    const r = await dialog({ title: 'Heft umbenennen', fields: [{ id: 't', label: 'Name', value: nb.title }], ok: 'Umbenennen' });
+    if (r && r.t.trim()) lib.update(nb, n => { n.title = r.t.trim(); });
+  }
+
+  async moveTo(nb) {
+    const r = await dialog({
+      title: nb.title,
+      fields: [
+        { id: 'folder', label: 'Fach', type: 'select', value: nb.folder || '', options: [{ value: '', label: 'Kein Fach' }, ...lib.folders.map(f => ({ value: f.id, label: f.name }))] },
+        { id: 'cover', label: 'Einband', type: 'choice', value: rgbaToHex(nb.cover), options: COVERS.map(c => ({ value: rgbaToHex(c), html: `<i class="dot big" style="--c:${css(c)}"></i>` })) },
+      ],
+      ok: 'Übernehmen',
+    });
+    if (!r) return;
+    lib.update(nb, n => { n.folder = r.folder || null; n.cover = COVERS.find(c => rgbaToHex(c) === r.cover) || n.cover; });
+  }
+
+  async sharePDF(nb) {
+    const b = busy('PDF wird erstellt …');
+    try {
+      const file = await exportPDF(nb, (i, n) => b.set(`PDF wird erstellt … Seite ${i} von ${n}`));
+      b.done();
+      await shareFile(file);
+    } catch (e) { b.done(); console.error(e); toast('Das PDF konnte nicht erstellt werden.'); }
+  }
+
+  async newFolder() {
+    const r = await dialog({
+      title: 'Neues Fach',
+      fields: [
+        { id: 'name', label: 'Name', value: '', placeholder: 'z. B. Mathe' },
+        { id: 'color', label: 'Farbe', type: 'choice', value: rgbaToHex(COVERS[lib.folders.length % COVERS.length]), options: COVERS.map(c => ({ value: rgbaToHex(c), html: `<i class="dot big" style="--c:${css(c)}"></i>` })) },
+      ],
+      ok: 'Anlegen',
+    });
+    if (!r || !r.name.trim()) return;
+    const f = await lib.addFolder(r.name.trim(), COVERS.find(c => rgbaToHex(c) === r.color) || COVERS[0]);
+    this.section = f.id;
+    this.render();
+  }
+
+  folderMenu(anchor) {
+    const f = lib.folders.find(x => x.id === this.section);
+    if (!f) return;
+    menu(anchor, [
+      { label: 'Umbenennen', icon: 'text', run: async () => {
+        const r = await dialog({ title: 'Fach umbenennen', fields: [{ id: 'n', label: 'Name', value: f.name }], ok: 'Umbenennen' });
+        if (r && r.n.trim()) { f.name = r.n.trim(); lib.saveFolders(); }
+      } },
+      { label: 'Fach löschen', icon: 'trash', danger: true, run: async () => {
+        if (await confirmDialog(`Fach „${f.name}“ löschen?`, 'Die Hefte darin bleiben erhalten und landen unter „Alle Hefte“.', 'Fach löschen')) { await lib.removeFolder(f); this.section = 'alle'; this.render(); }
+      } },
+    ]);
+  }
+
+  async emptyTrash() {
+    const list = lib.notebooks.filter(n => n.trashed);
+    if (!await confirmDialog('Papierkorb leeren?', `${list.length === 1 ? '1 Heft wird' : list.length + ' Hefte werden'} endgültig von diesem Gerät gelöscht.`, 'Leeren')) return;
+    for (const nb of list) await lib.remove(nb);
+  }
+
+  async backup() {
+    const b = busy('Sicherung wird erstellt …');
+    try { const f = await lib.exportAll(); b.done(); await shareFile(f); localStorage.setItem('inkleaf.letzte-sicherung', String(Date.now())); }
+    catch (e) { b.done(); console.error(e); toast('Die Sicherung ist fehlgeschlagen.'); }
+  }
+
+  destroy() { this.off(); }
+}
+
+export function help() {
+  dialog({
+    title: 'So funktioniert Inkleaf',
+    cancel: null,
+    ok: 'Alles klar',
+    extra: `<div class="help">
+      <h3>Schreiben</h3>
+      <ul>
+        <li><b>Nur der Apple Pencil zeichnet.</b> Mit dem Finger scrollst du, mit zwei Fingern zoomst du. So kritzelt die Hand nichts aufs Blatt.</li>
+        <li>Ohne Stift oder am Mac: oben auf ${icon('hand', 'inline')} tippen, dann zeichnet auch Finger oder Maus.</li>
+        <li>Strich am Ende <b>kurz halten</b>: Linie, Kreis, Dreieck oder Rechteck werden gerade. Linien rasten waagerecht, senkrecht und bei 45° ein.</li>
+        <li>Der <b>Textmarker</b> liegt immer unter der Schrift und bleibt beim Halten gerade.</li>
+        <li><b>Radierer</b>: „Ganze Striche“ entfernt einen Strich auf einmal, „Genau“ radiert nur die Stelle. „Nur Textmarker“ lässt die Schrift stehen.</li>
+        <li><b>Lasso</b>: Umkreisen, dann verschieben, an der Ecke größer ziehen, umfärben, kopieren oder löschen.</li>
+        <li><b>Text</b>: Mit dem Text-Werkzeug auf die Seite tippen. Mit dem Pencil kannst du ins Textfeld schreiben, das iPad macht daraus Text.</li>
+      </ul>
+      <h3>Hefte</h3>
+      <ul>
+        <li>Arbeitsblätter als PDF importieren und direkt darauf schreiben. Fertig? „Als PDF teilen“ schickt es per AirDrop, Mail oder in die Dateien-App.</li>
+        <li>Seitenübersicht ${icon('pages', 'inline')}: Seiten springen, verschieben, duplizieren, Lesezeichen setzen.</li>
+        <li>Gelöschte Hefte liegen erst im Papierkorb.</li>
+        <li>Die Suche findet Titel, getippten Text und Text in PDFs und springt direkt zur Seite.</li>
+      </ul>
+      <h3>Wo sind meine Hefte?</h3>
+      <p>Nur auf diesem Gerät, in diesem Browser. Kein Konto, kein Server. Füge Inkleaf zum Home-Bildschirm hinzu, dann bleibt alles sicher gespeichert. Mit „Alles sichern“ machst du ab und zu eine Sicherungsdatei. Eine Inkleaf-Datei öffnest du über „Datei öffnen“, auch auf einem anderen Gerät.</p>
+    </div>`,
+  });
+}
