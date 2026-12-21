@@ -19,7 +19,7 @@ Alles wird nur auf dem Gerät gespeichert, es gibt kein Konto und keinen Server.
 Die App ist nur ein Ordner (`Blattwerk-Web`) mit Dateien. Sie muss auf irgendeinen kostenlosen Webspace. Am einfachsten geht das so:
 
 **GitHub Pages (empfohlen, kostenlos, bleibt dauerhaft):**
-Den Inhalt dieses Ordners in ein öffentliches GitHub-Repository legen und dort „Pages“ einschalten. Der Link sieht dann so aus: `https://<github-name>.github.io/inkleaf/`. Claude kann das mit dem auf diesem Mac angemeldeten GitHub-Konto übernehmen. Der Programmcode ist dann öffentlich sichtbar, die Hefte deines Freundes nicht (die bleiben auf seinem iPad).
+Den Inhalt dieses Ordners in ein öffentliches GitHub-Repository legen und dort „Pages“ einschalten. Der Link sieht dann so aus: `https://timbo-star.github.io/inkleaf/`. Claude kann das mit dem auf diesem Mac angemeldeten GitHub-Konto übernehmen. Der Programmcode ist dann öffentlich sichtbar, die Hefte deines Freundes nicht (die bleiben auf seinem iPad).
 
 **Netlify Drop (ohne GitHub):**
 1. app.netlify.com/drop öffnen und ein kostenloses Konto anlegen (ohne Konto wird die Seite nach kurzer Zeit wieder gelöscht).
