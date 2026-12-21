@@ -33,6 +33,8 @@ const P = {
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.8v.4"/>',
   restore: '<path d="M4 12a8 8 0 102.3-5.6"/><path d="M4 4v4.5h4.5"/>',
+  tape: '<path d="M3.5 9.5l15-5 2 6-15 5z"/><path d="M7 8.3l2 6M11 7l2 6M15 5.7l2 6" opacity=".55"/>',
+  table: '<rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 4.5v15M15 4.5v15"/>',
   cards: '<rect x="3.5" y="6" width="13" height="13" rx="1.5"/><path d="M8 3.5h11a1.5 1.5 0 011.5 1.5v11"/>',
 };
 
@@ -62,7 +64,7 @@ export function toast(text, ms = 2600) {
 
 // ---------- Dialoge ----------
 // fields: [{id, label, type:'text'|'select'|'colors'|'papers', value, options}]
-export function dialog({ title, text = '', fields = [], ok = 'OK', cancel = 'Abbrechen', danger = false, extra = '' }) {
+export function dialog({ title, text = '', fields = [], ok = 'OK', cancel = 'Abbrechen', danger = false, extra = '', onOpen = null, validate = null }) {
   return new Promise(resolve => {
     const el = h(`<div class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}">
       <form class="sheet">
@@ -70,6 +72,7 @@ export function dialog({ title, text = '', fields = [], ok = 'OK', cancel = 'Abb
         ${text ? `<p class="muted">${esc(text)}</p>` : ''}
         ${fields.map(fieldHTML).join('')}
         ${extra}
+        <p class="form-error" role="alert" hidden></p>
         <div class="row end">
           ${cancel ? `<button type="button" class="btn ghost" data-x>${esc(cancel)}</button>` : ''}
           <button type="submit" class="btn ${danger ? 'danger' : 'primary'}">${esc(ok)}</button>
@@ -90,13 +93,16 @@ export function dialog({ title, text = '', fields = [], ok = 'OK', cancel = 'Abb
         const g = $(`[data-field="${f.id}"]`, el);
         out[f.id] = g.dataset.group !== undefined ? g.dataset.value : g.value;
       }
+      const err = validate?.(out);
+      if (err) { const p = $('.form-error', el); p.textContent = err; p.hidden = false; return; }
       close(out);
     });
     $('[data-x]', el)?.addEventListener('click', () => close(null));
     el.addEventListener('pointerdown', e => { if (e.target === el) close(null); });
     el.addEventListener('keydown', e => { if (e.key === 'Escape') close(null); });
-    const first = $('input', el);
+    const first = $('input, textarea', el);
     if (first) { first.focus(); first.select?.(); } else $('button[type=submit]', el).focus();
+    onOpen?.(el);
   });
 }
 
@@ -106,6 +112,9 @@ function fieldHTML(f) {
   }
   if (f.type === 'choice') {
     return `<div class="field"><span>${esc(f.label)}</span><div class="choices" data-group data-field="${f.id}" data-value="${esc(f.value)}">${f.options.map(o => `<button type="button" class="choice" data-pick="${esc(o.value)}" aria-pressed="${o.value === f.value}">${o.html ?? esc(o.label)}</button>`).join('')}</div></div>`;
+  }
+  if (f.type === 'textarea') {
+    return `<label class="field"><span>${esc(f.label)}</span><textarea data-field="${f.id}" rows="${f.rows || 3}" ${f.placeholder ? `placeholder="${esc(f.placeholder)}"` : ''}>${esc(f.value ?? '')}</textarea></label>`;
   }
   return `<label class="field"><span>${esc(f.label)}</span><input data-field="${f.id}" type="text" value="${esc(f.value ?? '')}" autocomplete="off" ${f.placeholder ? `placeholder="${esc(f.placeholder)}"` : ''}></label>`;
 }

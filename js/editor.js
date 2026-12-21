@@ -1,8 +1,10 @@
 // Der Heft-Editor: Seiten untereinander, Stift, Textmarker, Radierer, Lasso, Formen, Text.
 import { lib, setStatus } from './store.js';
 import { db } from './db.js';
-import { INK, MARKER, PAPERS, css, hexToRGBA, rgbaToHex, sameColor, uuid, newPage, strokeItem, textItem, itemBounds, strokeNear, moveItem, scaleItem } from './model.js';
-import { drawPaper, drawInk, drawStroke, widthAt, renderPage, lineHeight, FONT } from './render.js';
+import { INK, MARKER, TAPES, PAPERS, css, hexToRGBA, rgbaToHex, sameColor, uuid, newPage, strokeItem, textItem, itemBounds, strokeNear, moveItem, scaleItem } from './model.js';
+import { drawPaper, drawInk, drawStroke, widthAt, renderPage, lineHeight, FONT, LINE, GRID, FIRST } from './render.js';
+import { splitCardText } from './cards.js';
+import { cardDialog } from './cardsview.js';
 import { renderPDFPage, forgetDocs } from './pdfdocs.js';
 import { recognize, shapePoints, snapLine } from './shapes.js';
 import { exportPDF } from './pdfexport.js';
@@ -16,6 +18,7 @@ const DEFAULTS = {
   form: { shape: 'linie' },
   radierer: { mode: 'strich', size: 14, markerOnly: false },
   text: { size: 15, color: INK[0] },
+  band: { color: TAPES[0] },
   custom: [],
   fingerDraw: false,
   holdShapes: true,
@@ -31,6 +34,7 @@ const TOOLS = [
   { id: 'marker', name: 'Textmarker', icon: 'marker', key: 'm' },
   { id: 'radierer', name: 'Radierer', icon: 'eraser', key: 'e' },
   { id: 'lasso', name: 'Lasso', icon: 'lasso', key: 'v' },
+  { id: 'band', name: 'Abdeckband', icon: 'tape', key: 'b' },
   { id: 'form', name: 'Formen', icon: 'shape', key: 'f' },
   { id: 'text', name: 'Text', icon: 'text', key: 't' },
 ];
@@ -42,7 +46,9 @@ const FORMS = [
   { id: 'dreieck', name: 'Dreieck', svg: '<path d="M12 5l8 14H4z"/>' },
 ];
 
-const GAP = 22, PAD = 24, MAXPIX = 10e6;
+// Grafikspeicher: iPadOS erlaubt Webseiten nur einige Hundert MB für alle Canvas zusammen.
+// Darüber bleiben Seiten einfach leer. Deshalb pro Canvas eine Obergrenze und ein Gesamtbudget.
+const GAP = 22, PAD = 24, MAXPIX = 8e6, BUDGET = 44e6;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 export class Editor {
@@ -110,20 +116,24 @@ export class Editor {
     this.live = document.createElement('canvas');
     this.live.className = 'live';
 
-    el.addEventListener('click', e => this.onClick(e));
+    el.addEventListener('click', e => this.onClick(e), true);
     this.bindInput();
+    this.bindNavDrag();
     this.io = new IntersectionObserver(es => {
       for (const en of es) {
         const v = en.target._view;
         if (en.isIntersecting) this.renderView(v); else this.releaseView(v);
       }
-    }, { root: this.scroller, rootMargin: '900px 200px' });
+    }, { root: this.scroller, rootMargin: '600px 200px' });
     this.ro = new ResizeObserver(() => { if (this.fitOnResize) this.setZoom(this.fitZoom()); });
     this.ro.observe(this.scroller);
     this.fitOnResize = true;
     this.scroller.addEventListener('scroll', () => this.onScroll(), { passive: true });
     this.keyHandler = e => this.onKey(e);
     addEventListener('keydown', this.keyHandler);
+    // App geht in den Hintergrund (Home-Taste, Mitteilung …): laufende Gesten sauber beenden.
+    this.visHandler = () => { if (document.visibilityState === 'hidden') this.resetInput(); };
+    document.addEventListener('visibilitychange', this.visHandler);
     this.updateFingerBtn();
     this.updateUndo();
   }
@@ -152,8 +162,8 @@ export class Editor {
   }
 
   makeView(page) {
-    const el = h(`<div class="page"><canvas class="bg"></canvas><div class="layer imgs"></div><canvas class="ink"></canvas><div class="layer texts"></div><div class="layer over"></div></div>`);
-    const v = { page, el, bg: $('.bg', el), ink: $('.ink', el), imgs: $('.imgs', el), texts: $('.texts', el), over: $('.over', el), rendered: false, r: 0, token: 0 };
+    const el = h(`<div class="page"><canvas class="bg"></canvas><div class="layer imgs"></div><canvas class="ink"></canvas><div class="layer texts"></div><div class="layer tapes"></div><div class="layer over"></div></div>`);
+    const v = { page, el, bg: $('.bg', el), ink: $('.ink', el), imgs: $('.imgs', el), texts: $('.texts', el), tapes: $('.tapes', el), over: $('.over', el), rendered: false, r: 0, token: 0 };
     el._view = v;
     this.io.observe(el);
     return v;
@@ -165,7 +175,7 @@ export class Editor {
       const { w, h: hh } = v.page.size;
       v.el.style.width = w * z + 'px';
       v.el.style.height = hh * z + 'px';
-      for (const L of [v.imgs, v.texts, v.over]) { L.style.width = w + 'px'; L.style.height = hh + 'px'; L.style.transform = `scale(${z})`; }
+      for (const L of [v.imgs, v.texts, v.tapes, v.over]) { L.style.width = w + 'px'; L.style.height = hh + 'px'; L.style.transform = `scale(${z})`; }
     }
     this.pagesEl.style.setProperty('--gap', GAP + 'px');
     clearTimeout(this.rerenderT);
@@ -181,10 +191,12 @@ export class Editor {
   async renderView(v, force = false) {
     const r = this.resFor(v.page);
     if (v.rendered && !force && Math.abs(v.r - r) < 0.01) return;
-    v.rendered = true;
-    v.r = r;
     const { w, h: hh } = v.page.size;
     const W = Math.round(w * r), H = Math.round(hh * r);
+    this.makeRoom(v, 2 * W * H);
+    v.rendered = true;
+    v.r = r;
+    v.px = 2 * W * H;
     const token = ++v.token;
     this.layoutItems(v);
     // Tinte sofort, Hintergrund (evtl. PDF) danach
@@ -213,6 +225,18 @@ export class Editor {
     }
   }
 
+  // Gibt weit entfernte Seiten frei, bis die neue Seite ins Budget passt.
+  makeRoom(v, need) {
+    const used = () => this.views.reduce((n, x) => n + (x.rendered && x !== v ? x.px || 0 : 0), 0);
+    if (used() + need <= BUDGET) return;
+    const cur = this.current ?? v.index;
+    const far = this.views.filter(x => x.rendered && x !== v).sort((a, b) => Math.abs(b.index - cur) - Math.abs(a.index - cur));
+    for (const x of far) {
+      if (used() + need <= BUDGET) break;
+      this.releaseView(x);
+    }
+  }
+
   releaseView(v) {
     if (!v.rendered) return;
     if (this.active?.v === v || this.sel?.v === v || v.texts.contains(document.activeElement)) return;
@@ -222,6 +246,7 @@ export class Editor {
     v.ink.width = v.ink.height = 0;
     v.texts.innerHTML = '';
     v.imgs.innerHTML = '';
+    v.tapes.innerHTML = '';
   }
 
   redrawInk(v, items = v.page.items) {
@@ -258,6 +283,29 @@ export class Editor {
       }
       Object.assign(el.style, { left: im.frame.x + 'px', top: im.frame.y + 'px', width: im.frame.w + 'px', height: im.frame.h + 'px' });
     }
+    // Abdeckband
+    this.revealed ??= new Set();
+    const tapes = v.page.items.filter(i => i.type === 'tape');
+    const keepT = new Set(tapes.map(t => t.id));
+    for (const el of $$('.tape', v.tapes)) if (!keepT.has(el.dataset.id)) el.remove();
+    for (const t of tapes) {
+      let el = $(`.tape[data-id="${t.id}"]`, v.tapes);
+      if (!el) { el = document.createElement('div'); el.className = 'tape'; el.dataset.id = t.id; v.tapes.append(el); }
+      Object.assign(el.style, { left: t.frame.x + 'px', top: t.frame.y + 'px', width: t.frame.w + 'px', height: t.frame.h + 'px' });
+      el.style.setProperty('--c', css(t.color));
+      el.classList.toggle('open', this.revealed.has(t.id));
+    }
+  }
+
+  toggleTape(v, id, open = !this.revealed.has(id)) {
+    if (open) this.revealed.add(id); else this.revealed.delete(id);
+    $(`.tape[data-id="${id}"]`, v.tapes)?.classList.toggle('open', open);
+  }
+
+  allTapes(open) {
+    const ids = this.nb.pages.flatMap(p => p.items.filter(i => i.type === 'tape').map(i => i.id));
+    if (!ids.length) { toast('Auf diesem Heft klebt noch kein Abdeckband.'); return; }
+    for (const v of this.views) for (const t of v.page.items) if (t.type === 'tape') this.toggleTape(v, t.id, open);
   }
 
   async imageURL(file) {
@@ -309,6 +357,10 @@ export class Editor {
         <div class="grp widths">${[8, 14, 28].map(s => `<button class="wbtn" data-esize="${s}" aria-label="Radiergröße ${s}" aria-pressed="${r.size === s}"><i class="ring" style="--s:${s * 0.7}px"></i></button>`).join('')}</div>
         <button class="chip" data-a="monly" aria-pressed="${r.markerOnly}">Nur Textmarker</button>
         <button class="chip" data-a="clear-page">${icon('trash')}Seite leeren</button>`;
+    } else if (t === 'band') {
+      html += `<div class="grp colors">${TAPES.map(col => `<button class="swatch mk tape-sw" data-tcolor="${rgbaToHex(col)}" style="--c:${css(col)}" aria-label="Bandfarbe" aria-pressed="${sameColor(col, settings.band.color)}"></button>`).join('')}</div>
+        <button class="chip" data-a="tapes-open">Alle aufdecken</button><button class="chip" data-a="tapes-close">Alle abdecken</button>
+        <span class="hint">Über eine Stelle ziehen, um sie abzudecken. Tippen deckt auf und wieder zu, auch mit dem Finger.</span>`;
     } else if (t === 'lasso') {
       html += `<span class="hint">Umkreise Striche, Text oder Bilder. Danach verschieben, größer ziehen, umfärben, kopieren oder löschen.</span>`;
       if (this.clip) html += `<button class="chip" data-a="paste">${icon('copy')}Einfügen</button>`;
@@ -334,6 +386,7 @@ export class Editor {
   }
 
   onClick(e) {
+    if (this.swallowClick) { this.swallowClick = false; e.stopPropagation(); e.preventDefault(); return; }
     const b = e.target.closest('button');
     if (!b || !this.el.contains(b)) return;
     if (b.dataset.tool) { this.setTool(b.dataset.tool); return; }
@@ -345,6 +398,7 @@ export class Editor {
     }
     if (b.dataset.form) { settings.form.shape = b.dataset.form; saveSettings(); this.renderOpts(); return; }
     if (b.dataset.emode) { settings.radierer.mode = b.dataset.emode; saveSettings(); this.renderOpts(); return; }
+    if (b.dataset.tcolor) { settings.band.color = hexToRGBA(b.dataset.tcolor); saveSettings(); this.renderOpts(); return; }
     if (b.dataset.esize) { settings.radierer.size = +b.dataset.esize; saveSettings(); this.renderOpts(); return; }
     if (b.dataset.tsize) { settings.text.size = +b.dataset.tsize; saveSettings(); this.applyToFocusedText({ size: +b.dataset.tsize }); this.renderOpts(); return; }
     if (b.dataset.nav !== undefined) { this.scrollToPage(+b.dataset.nav); return; }
@@ -366,6 +420,8 @@ export class Editor {
       case 'mstraight': settings.marker.straight = !settings.marker.straight; saveSettings(); this.renderOpts(); break;
       case 'monly': settings.radierer.markerOnly = !settings.radierer.markerOnly; saveSettings(); this.renderOpts(); break;
       case 'clear-page': this.clearPage(); break;
+      case 'tapes-open': this.allTapes(true); break;
+      case 'tapes-close': this.allTapes(false); break;
       case 'paste': this.paste(); break;
       case 'page-menu': this.pageMenu(b, +b.dataset.i); break;
       case 'mark': this.toggleMark(+b.dataset.i); break;
@@ -388,6 +444,7 @@ export class Editor {
 
     // Touch-Ereignisse: Stift-Berührungen dürfen nicht scrollen; zwei Finger = Zoom und Verschieben.
     s.addEventListener('touchstart', e => {
+      this.gestStart(e);
       const stylus = [...e.touches].some(t => t.touchType === 'stylus');
       const fingers = [...e.touches].filter(t => t.touchType !== 'stylus');
       if (fingers.length >= 2 && !stylus) {
@@ -401,6 +458,7 @@ export class Editor {
       if (settings.fingerDraw && e.target.closest('.page') && this.tool !== 'text') e.preventDefault();
     }, { passive: false });
     s.addEventListener('touchmove', e => {
+      this.gestMove(e);
       if (this.pinch) {
         e.preventDefault();
         const f = [...e.touches].filter(t => t.touchType !== 'stylus');
@@ -409,7 +467,10 @@ export class Editor {
       }
       if ([...e.touches].some(t => t.touchType === 'stylus') || this.active || (settings.fingerDraw && this.tool !== 'text')) e.preventDefault();
     }, { passive: false });
-    const endT = e => { if (this.pinch && [...e.touches].filter(t => t.touchType !== 'stylus').length < 2) this.endPinch(); };
+    const endT = e => {
+      if (this.pinch && [...e.touches].filter(t => t.touchType !== 'stylus').length < 2) this.endPinch();
+      this.gestEnd(e);
+    };
     s.addEventListener('touchend', endT);
     s.addEventListener('touchcancel', endT);
     // Safari: eigenes Zoomen der Webseite verhindern; am Mac-Trackpad damit zoomen.
@@ -427,6 +488,38 @@ export class Editor {
       e.preventDefault();
       this.zoomAround(this.z * Math.exp(-e.deltaY * 0.01), e.clientX, e.clientY);
     }, { passive: false });
+  }
+
+  // Zwei Finger kurz tippen = Rückgängig, drei Finger = Wiederholen.
+  // Nicht, wenn gerade der Stift im Spiel war (aufliegende Hand) oder die Finger sich bewegt haben (Zoomen).
+  gestStart(e) {
+    const now = Date.now();
+    const fingers = [...e.touches].filter(t => t.touchType !== 'stylus');
+    if (!this.gest) this.gest = { t: now, max: 0, start: new Map(), moved: false, ok: now - (this.lastPen || 0) > 1500 };
+    const g = this.gest;
+    if (fingers.length < e.touches.length) g.ok = false;
+    if (now - g.t > 220) g.ok = false;
+    for (const t of e.changedTouches) {
+      g.start.set(t.identifier, [t.clientX, t.clientY]);
+      if ((t.radiusX || 0) > 30) g.ok = false; // große Auflagefläche: Handballen
+    }
+    g.max = Math.max(g.max, fingers.length);
+  }
+  gestMove(e) {
+    const g = this.gest;
+    if (!g || g.moved) return;
+    for (const t of e.changedTouches) {
+      const p = g.start.get(t.identifier);
+      if (p && Math.hypot(t.clientX - p[0], t.clientY - p[1]) > 12) g.moved = true;
+    }
+  }
+  gestEnd(e) {
+    const g = this.gest;
+    if (!g || e.touches.length) return;
+    this.gest = null;
+    if (e.type !== 'touchend' || !g.ok || g.moved || g.max < 2 || Date.now() - g.t > 350 || Date.now() - (this.lastPen || 0) < 1500) return;
+    if (g.max === 2) { if (this.undoStack.length) { this.undo(); toast('Rückgängig', 900); } }
+    else if (this.redoStack.length) { this.redo(); toast('Wiederholt', 900); }
   }
 
   viewFor(e) {
@@ -447,12 +540,34 @@ export class Editor {
     return settings.fingerDraw;
   }
 
+  // Hängengebliebene Gesten aufräumen (z. B. wenn iPadOS ein „pointerup“ verschluckt hat).
+  resetInput() {
+    if (this.active) this.cancelActive();
+    if (this.pinch) this.endPinch();
+    if (this.selDrag) this.endSelDrag();
+    this.tap = null;
+    this.gest = null;
+  }
+
   down(e) {
-    if (e.pointerType === 'pen' && !this.sawPen) { this.sawPen = true; }
+    const now = Date.now();
+    if (e.pointerType === 'pen') { this.sawPen = true; this.lastPen = now; }
+    if (this.pinch && now - this.pinch.lastT > 1200) this.endPinch();
+    if (this.active && now - this.active.lastT > 1500) this.cancelActive();
+    if (this.selDrag && now - this.selDrag.lastT > 1500) this.endSelDrag();
     if (this.pinch) return;
     const tgt = e.target;
     if (tgt.closest('.tb-bar, .tb-grip, .tb-width')) return; // eigene Griffe
     if (tgt.closest('.sel')) { this.startSelDrag(e); return; }
+    // Tippen auf Abdeckband: aufdecken / zudecken. Der Stift schreibt auf aufgedecktem Band ganz normal.
+    const tapeEl = tgt.closest('.tape');
+    if (tapeEl && this.tool !== 'radierer' && this.tool !== 'lasso') {
+      const drawing = this.draws(e) && this.tool !== 'band' && this.tool !== 'text';
+      if (!drawing || !tapeEl.classList.contains('open')) {
+        this.tapeTap = { id: e.pointerId, tape: tapeEl.dataset.id, v: tapeEl.closest('.page')._view, x: e.clientX, y: e.clientY, t: now };
+        if (!drawing && this.tool !== 'band') { if (e.pointerType !== 'touch') e.preventDefault(); return; }
+      }
+    }
     if (this.tool === 'text') {
       if (tgt.closest('.tb')) return;
       const v = this.viewFor(e);
@@ -479,7 +594,7 @@ export class Editor {
     try { this.scroller.setPointerCapture(e.pointerId); } catch { /* egal */ }
     if (this.tool !== 'lasso') this.clearSelection();
     const p = this.toPage(v, e);
-    const a = { id: e.pointerId, pointerType: e.pointerType, v, before: v.page.items, start: p, last: p };
+    const a = { id: e.pointerId, pointerType: e.pointerType, v, before: v.page.items, start: p, last: p, lastT: Date.now() };
     this.active = a;
     this.attachLive(v);
     if (this.tool === 'stift' || this.tool === 'marker') {
@@ -498,6 +613,8 @@ export class Editor {
     } else if (this.tool === 'lasso') {
       this.clearSelection();
       a.lasso = [p];
+    } else if (this.tool === 'band') {
+      a.rect = { x: p[0], y: p[1], w: 0, h: 0 };
     }
   }
 
@@ -512,6 +629,8 @@ export class Editor {
     if (this.selDrag && this.selDrag.id === e.pointerId) { this.moveSelDrag(e); return; }
     if (!a || a.id !== e.pointerId) return;
     e.preventDefault();
+    a.lastT = Date.now();
+    if (e.pointerType === 'pen') this.lastPen = a.lastT;
     const evs = e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e];
     const v = a.v;
     for (const ce of evs) {
@@ -533,6 +652,8 @@ export class Editor {
         this.showEraser(v, p);
       } else if (a.lasso) {
         a.lasso.push(p);
+      } else if (a.rect) {
+        a.rect = { x: Math.min(a.start[0], p[0]), y: Math.min(a.start[1], p[1]), w: Math.abs(p[0] - a.start[0]), h: Math.abs(p[1] - a.start[1]) };
       }
       a.last = p;
     }
@@ -560,6 +681,16 @@ export class Editor {
 
   up(e, cancelled = false) {
     if (this.selDrag && this.selDrag.id === e.pointerId) { this.endSelDrag(); return; }
+    if (this.tapeTap && this.tapeTap.id === e.pointerId) {
+      const tt = this.tapeTap;
+      this.tapeTap = null;
+      if (!cancelled && Math.hypot(e.clientX - tt.x, e.clientY - tt.y) < 8 && Date.now() - tt.t < 500) {
+        const a = this.active;
+        if (a && a.id === e.pointerId) { clearTimeout(a.holdT); this.active = null; this.clearLive(); this.detachLive(); }
+        this.toggleTape(tt.v, tt.tape);
+        return;
+      }
+    }
     if (this.tap && this.tap.id === e.pointerId) {
       const t = this.tap; this.tap = null;
       if (!cancelled && Math.hypot(e.clientX - t.x, e.clientY - t.y) < 10 && Date.now() - t.t < 600) this.newTextAt(t.v, this.toPage(t.v, e));
@@ -571,7 +702,9 @@ export class Editor {
     this.active = null;
     const v = a.v;
     this.clearLive();
-    if (cancelled && (this.tool === 'stift' || this.tool === 'marker' || this.tool === 'form')) { this.detachLive(); return; }
+    // Abgebrochen (iPadOS meldet das z. B. bei Systemgesten): ein Stift-Strich bleibt trotzdem erhalten.
+    const keep = a.pointerType === 'pen' && a.stroke && a.stroke.points.length > 2 && this.tool !== 'form';
+    if (cancelled && !keep && (this.tool === 'stift' || this.tool === 'marker' || this.tool === 'form' || this.tool === 'band')) { this.detachLive(); return; }
     if (a.stroke) {
       const s = a.stroke;
       if (this.tool === 'form' && Math.hypot(s.points[0][0] - s.points[s.points.length - 1][0], s.points[0][1] - s.points[s.points.length - 1][1]) < 2 && s.points.length < 6) { this.detachLive(); return; }
@@ -582,6 +715,15 @@ export class Editor {
       if (a.erased) this.commit(v, a.before, v.page.items, { full: true, already: true });
     } else if (a.lasso) {
       this.finishLasso(v, a.lasso);
+    } else if (a.rect) {
+      const r = { ...a.rect };
+      // nur gezogen (Linie statt Rechteck): Band mit fester Höhe, wie ein Klebestreifen
+      if (r.h < 12 && r.w >= 16) { r.y -= (20 - r.h) / 2; r.h = 20; }
+      else if (r.w < 12 && r.h >= 16) { r.x -= (20 - r.w) / 2; r.w = 20; }
+      if (r.w >= 12 && r.h >= 12) {
+        const t = { id: uuid(), type: 'tape', frame: r, color: { ...settings.band.color } };
+        this.commit(v, a.before, [...v.page.items, t], { full: false });
+      }
     }
     this.detachLive();
   }
@@ -619,6 +761,7 @@ export class Editor {
       c.clearRect(0, 0, this.live.width, this.live.height);
       c.setTransform(this.live._r, 0, 0, this.live._r, 0, 0);
       if (a.stroke) drawStroke(c, a.stroke);
+      if (a.rect) { c.fillStyle = css(settings.band.color, 0.85); c.fillRect(a.rect.x, a.rect.y, a.rect.w, a.rect.h); }
       if (a.lasso) {
         c.save();
         c.setLineDash([5, 5]);
@@ -720,7 +863,12 @@ export class Editor {
     const pts = Array.from({ length: steps + 1 }, (_, i) => [a[0] + (b[0] - a[0]) * i / steps, a[1] + (b[1] - a[1]) * i / steps]);
     let changed = false;
     const out = [];
+    let tapes = false;
     for (const it of v.page.items) {
+      if (it.type === 'tape' && !onlyM) {
+        const f = it.frame;
+        if (pts.some(p => p[0] > f.x - R && p[0] < f.x + f.w + R && p[1] > f.y - R && p[1] < f.y + f.h + R)) { changed = tapes = true; continue; }
+      }
       if (it.type !== 'stroke' || (onlyM && it.kind !== 'marker') || !pts.some(p => strokeNear(it, p[0], p[1], R))) { out.push(it); continue; }
       changed = true;
       if (settings.radierer.mode === 'strich') continue;
@@ -730,6 +878,7 @@ export class Editor {
       v.page.items = out;
       this.active.erased = true;
       this.redrawInk(v);
+      if (tapes) this.layoutItems(v);
     }
   }
 
@@ -782,12 +931,17 @@ export class Editor {
     const bar = h(`<div class="selbar" style="left:${b.x * z + b.w * z / 2}px;top:${b.y * z}px">
       ${cols.map(c => `<button class="swatch sm" data-scol="${rgbaToHex(c)}" style="--c:${css(c)}" aria-label="Umfärben"></button>`).join('')}
       <span class="sep"></span>
+      <button data-sa="card" title="Als Lernkarte">${icon('cards')}</button>
       <button data-sa="copy" title="Kopieren">${icon('copy')}</button>
       <button data-sa="dup" title="Duplizieren">${icon('plus')}</button>
       <button data-sa="del" class="danger" title="Löschen">${icon('trash')}</button>
     </div>`);
     v.el.append(bar);
     if (b.y * z < 60) bar.classList.add('below'), bar.style.top = (b.y + b.h) * z + 'px';
+    // Leiste immer ganz sichtbar halten (nicht über den Bildschirmrand hinaus)
+    const sr = this.scroller.getBoundingClientRect(), br = bar.getBoundingClientRect();
+    const dx = br.left < sr.left + 8 ? sr.left + 8 - br.left : br.right > sr.right - 8 ? sr.right - 8 - br.right : 0;
+    if (dx) bar.style.left = parseFloat(bar.style.left) + dx + 'px';
     bar.addEventListener('pointerdown', e => e.stopPropagation());
     bar.addEventListener('click', e => {
       const btn = e.target.closest('button');
@@ -795,8 +949,52 @@ export class Editor {
       if (btn.dataset.scol) this.recolorSel(hexToRGBA(btn.dataset.scol));
       else if (btn.dataset.sa === 'del') this.deleteSel();
       else if (btn.dataset.sa === 'dup') this.duplicateSel();
+      else if (btn.dataset.sa === 'card') this.makeCard();
       else if (btn.dataset.sa === 'copy') { this.clip = structuredClone(this.selItems()); toast('Kopiert. Mit „Einfügen“ auf jede Seite legen.'); this.renderOpts(); }
     });
+  }
+
+  // ---------- Lernkarte aus der Auswahl ----------
+  async makeCard() {
+    if (!this.sel) return;
+    const v = this.sel.v, page = v.page;
+    const items = this.selItems().filter(i => i.type !== 'tape');
+    if (!items.length) return;
+    const typed = items.filter(i => i.type === 'text' && i.text.trim()).sort((a, b) => a.frame.y - b.frame.y).map(i => i.text.trim());
+    const ink = items.some(i => i.type === 'stroke' && i.kind !== 'marker');
+    const visual = ink || items.some(i => i.type === 'image') || !!page.pdf;
+    let image = null;
+    if (visual) {
+      const b = busy('Ausschnitt wird erstellt …');
+      try { image = await this.snapshot(page, items); } catch (e) { console.error(e); } finally { b.done(); }
+    }
+    const [f, bk] = splitCardText(typed.join('\n'));
+    await cardDialog(null, null, {
+      image, imageSide: 'hinten', front: visual ? '' : f, back: visual ? '' : bk,
+      source: { notebook: this.nb.id, page: v.index }, folder: this.nb.folder, deckName: this.nb.title,
+    });
+  }
+
+  // Bild eines Ausschnitts: nur die gewählten Dinge, bei PDF-Seiten mit dem PDF darunter.
+  async snapshot(page, items) {
+    const bs = items.map(itemBounds);
+    const x0 = Math.max(0, Math.min(...bs.map(b => b.x)) - 10), y0 = Math.max(0, Math.min(...bs.map(b => b.y)) - 10);
+    const x1 = Math.min(page.size.w, Math.max(...bs.map(b => b.x + b.w)) + 10), y1 = Math.min(page.size.h, Math.max(...bs.map(b => b.y + b.h)) + 10);
+    if (x1 - x0 < 2 || y1 - y0 < 2) return null;
+    const sc = Math.min(3, Math.sqrt(4e6 / ((x1 - x0) * (y1 - y0))), Math.sqrt(8e6 / (page.size.w * page.size.h)));
+    const cv = document.createElement('canvas');
+    cv.width = Math.round((x1 - x0) * sc); cv.height = Math.round((y1 - y0) * sc);
+    const ctx = cv.getContext('2d');
+    ctx.translate(-x0 * sc, -y0 * sc);
+    let bg = null;
+    if (page.pdf) { bg = document.createElement('canvas'); try { await renderPDFPage(this.nb.id, page.pdf, bg, sc); } catch { bg = null; } }
+    const images = await lib.imagesOf(this.nb, [{ items }]);
+    renderPage(ctx, { ...page, items, paper: 'blanko' }, sc, { bg, images });
+    const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+    cv.width = cv.height = 0;
+    if (bg) bg.width = bg.height = 0;
+    for (const im of Object.values(images)) im.close?.();
+    return blob;
   }
 
   clearSelection() {
@@ -813,7 +1011,7 @@ export class Editor {
     const v = this.sel.v;
     const b = this.selBounds();
     this.selDrag = {
-      id: e.pointerId, start: this.toPage(v, e), scale: !!e.target.closest('.handle'),
+      id: e.pointerId, start: this.toPage(v, e), scale: !!e.target.closest('.handle'), lastT: Date.now(),
       before: v.page.items, orig: new Map(this.selItems().map(i => [i.id, i])), box: b,
     };
     $$('.selbar').forEach(x => x.remove());
@@ -821,6 +1019,7 @@ export class Editor {
 
   moveSelDrag(e) {
     const d = this.selDrag, v = this.sel.v;
+    d.lastT = Date.now();
     const p = this.toPage(v, e);
     let f = 1, dx = 0, dy = 0;
     if (d.scale) {
@@ -846,7 +1045,7 @@ export class Editor {
   endSelDrag() {
     const d = this.selDrag;
     this.selDrag = null;
-    if (!this.sel) return;
+    if (!this.sel || !d) return;
     const v = this.sel.v;
     if (d.moved) {
       const after = v.page.items;
@@ -1053,7 +1252,7 @@ export class Editor {
     const mid = t2 ? [(t1.clientX + t2.clientX) / 2, (t1.clientY + t2.clientY) / 2] : [t1.clientX, t1.clientY];
     const sr = this.scroller.getBoundingClientRect();
     this.pinch = {
-      touch: !gesture, d0: t2 ? Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY) : 1, mid0: mid, mid: mid, s: 1, z0: this.z,
+      lastT: Date.now(), touch: !gesture, d0: t2 ? Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY) : 1, mid0: mid, mid: mid, s: 1, z0: this.z,
       origin: [this.scroller.scrollLeft + mid[0] - sr.left, this.scroller.scrollTop + mid[1] - sr.top],
     };
     this.pagesEl.style.transformOrigin = `${this.pinch.origin[0]}px ${this.pinch.origin[1]}px`;
@@ -1062,6 +1261,7 @@ export class Editor {
 
   movePinch(t1, t2, scale) {
     const p = this.pinch;
+    p.lastT = Date.now();
     if (t1 && t2) {
       p.s = Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY) / p.d0;
       p.mid = [(t1.clientX + t2.clientX) / 2, (t1.clientY + t2.clientY) / 2];
@@ -1073,6 +1273,7 @@ export class Editor {
 
   endPinch() {
     const p = this.pinch;
+    if (!p) return;
     this.pinch = null;
     // Ankerpunkt (unter den Fingern am Anfang) bestimmen, bevor die Vorschau entfernt wird
     this.pagesEl.style.transform = '';
@@ -1109,6 +1310,12 @@ export class Editor {
         if (d < bd) { bd = d; best = i; }
       });
       this.current = best;
+      // Sicherheitsnetz: sichtbare Seiten, die (z. B. wegen des Speicherbudgets) freigegeben wurden, neu zeichnen.
+      for (const v of this.views) {
+        if (v.rendered) continue;
+        const r = v.el.getBoundingClientRect();
+        if (r.bottom > sr.top - 200 && r.top < sr.bottom + 200) this.renderView(v);
+      }
       $('.ed-title .pg', this.el).textContent = `Seite ${best + 1} von ${this.views.length}`;
       for (const it of $$('.nav-item', this.navEl)) it.classList.toggle('on', +it.dataset.i === best);
     });
@@ -1195,6 +1402,72 @@ export class Editor {
     ]);
   }
 
+  // Seiten in der Übersicht umsortieren: Vorschaubild kurz halten, dann ziehen.
+  bindNavDrag() {
+    const list = $('.nav-list', this.navEl);
+    let d = null;
+    const stop = () => { clearTimeout(d?.timer); d?.ghost?.remove(); d?.item?.classList.remove('dragging'); $$('.drop-line', list).forEach(x => x.remove()); d = null; };
+    list.addEventListener('pointerdown', e => {
+      const th = e.target.closest('.thumb');
+      if (!th || $('[data-a=nav-marks]', this.navEl).getAttribute('aria-pressed') === 'true') return;
+      const item = th.closest('.nav-item');
+      d = { id: e.pointerId, from: +item.dataset.i, item, x: e.clientX, y: e.clientY, on: false };
+      d.timer = setTimeout(() => {
+        if (!d) return;
+        d.on = true;
+        item.classList.add('dragging');
+        try { list.setPointerCapture(d.id); } catch { /* egal */ }
+        navigator.vibrate?.(10);
+      }, 380);
+    });
+    const moveTo = (x, y) => {
+      if (!d.on) { if (Math.hypot(x - d.x, y - d.y) > 8) stop(); return; }
+      const items = $$('.nav-item', list);
+      let to = items.length;
+      for (const it of items) { const r = it.getBoundingClientRect(); if (y < r.top + r.height / 2) { to = +it.dataset.i; break; } }
+      d.to = to;
+      $$('.drop-line', list).forEach(x => x.remove());
+      const ref = items.find(it => +it.dataset.i === to);
+      const line = h('<div class="drop-line"></div>');
+      ref ? list.insertBefore(line, ref) : list.append(line);
+      const lr = list.getBoundingClientRect();
+      if (y < lr.top + 40) list.scrollTop -= 12; else if (y > lr.bottom - 40) list.scrollTop += 12;
+    };
+    list.addEventListener('pointermove', e => {
+      if (!d || e.pointerId !== d.id) return;
+      if (d.on) e.preventDefault();
+      moveTo(e.clientX, e.clientY);
+    });
+    const finish = () => {
+      if (!d) return;
+      const { on, from, to } = d;
+      stop();
+      if (!on) return;
+      this.swallowClick = true;
+      setTimeout(() => { this.swallowClick = false; }, 400);
+      if (to === undefined || to === from || to === from + 1) return;
+      const before = this.nb.pages, after = before.slice();
+      const [pg] = after.splice(from, 1);
+      const j = to > from ? to - 1 : to;
+      after.splice(j, 0, pg);
+      this.setPages(before, after);
+      requestAnimationFrame(() => this.scrollToPage(j));
+      toast(`Seite ${from + 1} ist jetzt Seite ${j + 1}.`);
+    };
+    list.addEventListener('pointerup', e => { if (d && e.pointerId === d.id) finish(); });
+    // Mit dem Finger übernimmt iPadOS die Geste evtl. selbst (pointercancel): dann über Touch-Ereignisse weiter.
+    list.addEventListener('pointercancel', e => { if (d && e.pointerId === d.id && !(d.on && e.pointerType === 'touch')) stop(); });
+    list.addEventListener('touchmove', e => {
+      if (!d?.on) return;
+      e.preventDefault(); // während des Ziehens nicht scrollen
+      const t = e.touches[0];
+      if (t) moveTo(t.clientX, t.clientY);
+    }, { passive: false });
+    list.addEventListener('touchend', () => { if (d?.on) finish(); });
+    list.addEventListener('touchcancel', () => { if (d) stop(); });
+    list.addEventListener('contextmenu', e => e.preventDefault());
+  }
+
   // ---------- Seitenübersicht ----------
   toggleNav(force) {
     const open = force ?? this.navEl.hidden;
@@ -1209,32 +1482,50 @@ export class Editor {
     const onlyMarks = $('[data-a=nav-marks]', this.navEl).getAttribute('aria-pressed') === 'true';
     const list = $('.nav-list', this.navEl);
     this.thumbIO?.disconnect();
-    this.thumbIO = new IntersectionObserver(es => es.forEach(en => { if (en.isIntersecting) this.drawThumb(en.target); }), { root: list, rootMargin: '300px' });
+    this.thumbIO = new IntersectionObserver(es => es.forEach(en => { if (en.isIntersecting) { this.thumbIO.unobserve(en.target); this.drawThumb(en.target); } }), { root: list, rootMargin: '300px' });
+    this.thumbURLs ??= new Map();
     list.innerHTML = this.nb.pages.map((p, i) => onlyMarks && !p.bookmark ? '' : `
       <div class="nav-item ${i === this.current ? 'on' : ''}" data-i="${i}">
-        <button class="thumb" data-nav="${i}" aria-label="Zu Seite ${i + 1}" style="aspect-ratio:${p.size.w}/${p.size.h}"><canvas data-pid="${p.id}"></canvas></button>
+        <button class="thumb" data-nav="${i}" aria-label="Zu Seite ${i + 1}" style="aspect-ratio:${p.size.w}/${p.size.h}"><img data-pid="${p.id}" alt="" draggable="false"></button>
         <div class="nav-meta"><span>${i + 1}</span>
           <button class="mini ${p.bookmark ? 'marked' : ''}" data-a="mark" data-i="${i}" aria-label="Lesezeichen">${icon('bookmark')}</button>
           <button class="mini" data-a="page-menu" data-i="${i}" aria-label="Seite ${i + 1}: Aktionen">${icon('more')}</button></div>
       </div>`).join('') || '<p class="muted pad">Noch keine Lesezeichen. Setze eins über ⋯ an einer Seite.</p>';
-    for (const c of $$('canvas', list)) this.thumbIO.observe(c);
+    for (const im of $$('img[data-pid]', list)) {
+      const u = this.thumbURLs.get(im.dataset.pid);
+      if (u) im.src = u; else this.thumbIO.observe(im);
+    }
   }
 
   dirtyThumb(page) {
+    const old = this.thumbURLs?.get(page.id);
+    if (old) { this.thumbURLs.delete(page.id); setTimeout(() => URL.revokeObjectURL(old), 2000); }
     if (this.navEl.hidden) return;
     clearTimeout(this.thumbT);
-    this.thumbT = setTimeout(() => { const c = $(`canvas[data-pid="${page.id}"]`, this.navEl); if (c) this.drawThumb(c); }, 500);
+    this.thumbT = setTimeout(() => { const im = $(`img[data-pid="${page.id}"]`, this.navEl); if (im) this.drawThumb(im); }, 500);
   }
 
-  async drawThumb(cv) {
-    const page = this.nb.pages.find(p => p.id === cv.dataset.pid);
+  // Vorschaubild als <img>: belegt keinen Canvas-Speicher (der ist auf dem iPad knapp).
+  async drawThumb(im) {
+    const page = this.nb.pages.find(p => p.id === im.dataset.pid);
     if (!page) return;
     const W = 150 * Math.min(devicePixelRatio || 1, 2), s = W / page.size.w;
     let bg = null;
     if (page.pdf) { bg = document.createElement('canvas'); try { await renderPDFPage(this.nb.id, page.pdf, bg, s); } catch { bg = null; } }
     const imgs = await lib.imagesOf(this.nb, [page]);
+    const cv = document.createElement('canvas');
     cv.width = W; cv.height = Math.round(page.size.h * s);
     renderPage(cv.getContext('2d'), page, s, { bg, images: imgs, boost: 2 });
+    const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.85));
+    cv.width = cv.height = 0;
+    if (bg) bg.width = bg.height = 0;
+    for (const b of Object.values(imgs)) b.close?.();
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const old = this.thumbURLs.get(page.id);
+    this.thumbURLs.set(page.id, url);
+    if (old) setTimeout(() => URL.revokeObjectURL(old), 2000);
+    im.src = url;
   }
 
   // ---------- Menü „Mehr“ ----------
@@ -1244,7 +1535,9 @@ export class Editor {
       { label: 'Seite hinzufügen', icon: 'plus', run: () => this.addPage(i) },
       { label: 'Papier dieser Seite', icon: 'file', run: () => this.changePaper(i) },
       { label: 'PDF-Seiten einfügen', icon: 'file', run: () => this.insertPDF() },
-      { label: 'Bild einfügen', icon: 'image', run: () => this.insertImage() },
+      { label: 'Bild oder Foto einfügen', icon: 'image', run: () => this.insertImage() },
+      { label: 'Tabelle einfügen', icon: 'table', run: () => this.insertTable() },
+      { label: 'Gehe zu Seite …', icon: 'pages', run: () => this.goToPage() },
       ...(this.clip ? [{ label: 'Einfügen', icon: 'copy', run: () => this.paste() }] : []),
       '-',
       { label: 'Als PDF teilen', icon: 'share', run: () => this.exportPDF() },
@@ -1253,6 +1546,58 @@ export class Editor {
       { label: 'An Breite anpassen', icon: 'zoomOut', run: () => { this.fitOnResize = true; this.setZoom(this.fitZoom()); } },
       { label: 'Seite löschen', icon: 'trash', danger: true, run: () => this.deletePage(i) },
     ]);
+  }
+
+  async goToPage() {
+    const n = this.nb.pages.length;
+    const r = await dialog({ title: 'Gehe zu Seite', fields: [{ id: 'p', label: `Seite (1 bis ${n})`, value: String((this.current ?? 0) + 1) }], ok: 'Springen',
+      validate: x => (+x.p >= 1 && +x.p <= n) ? null : `Bitte eine Zahl von 1 bis ${n}.` });
+    if (r) this.scrollToPage(Math.round(+r.p) - 1);
+  }
+
+  // Tabelle aus geraden Linien: lässt sich mit dem Pencil ausfüllen, mit dem Lasso verschieben und größer ziehen.
+  async insertTable() {
+    const r = await dialog({
+      title: 'Tabelle einfügen',
+      fields: [
+        { id: 'rows', label: 'Zeilen', type: 'select', value: '5', options: Array.from({ length: 19 }, (_, i) => ({ value: String(i + 2), label: String(i + 2) })) },
+        { id: 'cols', label: 'Spalten', type: 'select', value: '3', options: Array.from({ length: 8 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) })) },
+      ],
+      ok: 'Einfügen',
+    });
+    if (!r) return;
+    const v = this.currentView();
+    if (!v) return;
+    if (!v.rendered) await this.renderView(v);
+    const { w: pw, h: ph } = v.page.size;
+    const R = +r.rows, C = +r.cols;
+    // an Linien bzw. Kästchen ausrichten, damit es ordentlich aussieht
+    const paper = v.page.pdf ? 'blanko' : v.page.paper;
+    const rowH = paper === 'kariert' || paper === 'gepunktet' ? GRID * 2 : LINE;
+    const colW = Math.min(150, Math.floor((pw - 120) / C / (paper === 'kariert' || paper === 'gepunktet' ? GRID : 1)) * (paper === 'kariert' || paper === 'gepunktet' ? GRID : 1));
+    const W = colW * C, H = rowH * R;
+    let x0 = Math.max(40, (pw - W) / 2);
+    const sr = this.scroller.getBoundingClientRect(), vr = v.el.getBoundingClientRect();
+    let y0 = clamp(((sr.top + sr.height / 3) - vr.top) / this.z, 40, Math.max(40, ph - H - 40));
+    // nicht auf vorhandene Schrift legen: unter den untersten Inhalt, wenn dort noch Platz ist
+    const used = v.page.items.filter(i => i.type !== 'tape').map(itemBounds);
+    const bottom = used.length ? Math.max(...used.map(b => b.y + b.h)) + 18 : 0;
+    if (bottom > y0 && bottom + H < ph - 30) y0 = bottom;
+    if (paper === 'liniert' || paper === 'cornell') { y0 = FIRST + Math.round((y0 - FIRST) / LINE) * LINE; if (paper === 'liniert') x0 = Math.max(62, x0); }
+    if (paper === 'kariert' || paper === 'gepunktet') {
+      const ox = (pw % GRID) / 2, oy = (ph % GRID) / 2;
+      x0 = ox + Math.round((x0 - ox) / GRID) * GRID; y0 = oy + Math.round((y0 - oy) / GRID) * GRID;
+    }
+    const col = { ...INK[0] };
+    const line = (a, b, wd) => strokeItem({ points: [a, b], color: col, width: wd, kind: 'stift', straight: true });
+    const items = [];
+    for (let i = 0; i <= R; i++) items.push(line([x0, y0 + i * rowH], [x0 + W, y0 + i * rowH], i === 0 || i === R || i === 1 ? 1.4 : 0.9));
+    for (let j = 0; j <= C; j++) items.push(line([x0 + j * colW, y0], [x0 + j * colW, y0 + H], j === 0 || j === C ? 1.4 : 0.9));
+    this.commit(v, v.page.items, [...v.page.items, ...items], { full: true });
+    this.setTool('lasso');
+    this.sel = { v, ids: new Set(items.map(i => i.id)) };
+    this.drawSelection();
+    toast('Tabelle eingefügt. Mit dem Lasso verschieben oder an der Ecke größer ziehen.', 3500);
   }
 
   async insertPDF() {
@@ -1354,6 +1699,8 @@ export class Editor {
     await new Promise(r => setTimeout(r, 10));
     closeMenus();
     removeEventListener('keydown', this.keyHandler);
+    document.removeEventListener('visibilitychange', this.visHandler);
+    this.resetInput();
     this.io.disconnect();
     this.ro.disconnect();
     this.thumbIO?.disconnect();
@@ -1362,6 +1709,7 @@ export class Editor {
     await lib.flush();
     await lib.makeThumb(this.nb);
     for (const p of this.urls.values()) p.then(u => u && URL.revokeObjectURL(u));
+    for (const u of this.thumbURLs?.values() || []) URL.revokeObjectURL(u);
     forgetDocs(this.nb.id);
     setStatus('saved');
     this.onClose?.();

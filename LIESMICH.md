@@ -9,6 +9,11 @@ Alles wird nur auf dem Gerät gespeichert, es gibt kein Konto und keinen Server.
 - **Hefte:** A4-Seiten mit Papier Blanko, Liniert, Kariert, Gepunktet und Cornell. Seiten hinzufügen, löschen, duplizieren, verschieben, Papier ändern, Lesezeichen.
 - **Apple Pencil:** Stift mit Druckempfindlichkeit, Textmarker (liegt immer unter der Schrift), Radierer („Ganze Striche“, „Genau“, „Nur Textmarker“), Lasso (verschieben, größer ziehen, umfärben, kopieren, löschen), Formen. Hältst du einen Strich am Ende kurz still, wird daraus eine gerade Linie, ein Kreis, eine Ellipse, ein Dreieck oder ein Rechteck. Rückgängig und Wiederholen.
 - **Nur der Stift zeichnet.** Mit einem Finger scrollst du, mit zwei Fingern zoomst du. Ohne Stift oder am Mac schaltet die Hand oben rechts das Zeichnen mit Finger oder Maus ein.
+- **Gesten:** Zwei Finger kurz tippen = Rückgängig, drei Finger = Wiederholen. Liegt gerade die Hand mit dem Stift auf, wird das ignoriert.
+- **Abdeckband:** Über Vokabeln, Formeln oder Antworten ziehen, um sie abzudecken. Antippen (auch mit dem Finger) deckt auf und wieder zu, „Alle aufdecken/abdecken“ gibt es auch. Im PDF-Export ist das Band nicht zu sehen.
+- **Lernkarten:** Stapel mit Karten, Vokabellisten einfügen (auch aus Quizlet und Anki), Lernen mit verteilter Wiederholung (gleicher Lernplan wie in der Mac-App), Üben ohne Lernplan. Im Heft mit dem Lasso etwas umkreisen und „Lernkarte“ antippen: Der Ausschnitt wird zur Karte, „Im Heft zeigen“ springt zurück.
+- **Mehr im Heft (⋯):** Tabelle einfügen (richtet sich an Linien und Kästchen aus), Bild oder Foto einfügen, „Gehe zu Seite“. In der Seitenübersicht ein Vorschaubild kurz halten und ziehen, um Seiten umzusortieren.
+- **Sicherheit:** Inkleaf erinnert nach einer Woche an „Alles sichern“. Klappt das Speichern einmal nicht (z. B. Speicher voll), versucht Inkleaf es weiter und sagt Bescheid. Bricht die Verbindung zum Speicher ab, verbindet sich Inkleaf selbst neu.
 - **Text:** Textfelder in vier Größen und allen Farben. Auf dem iPad kann man mit dem Pencil hineinschreiben, iPadOS macht daraus Text (Scribble).
 - **PDF:** Arbeitsblätter importieren und darauf schreiben, PDF-Seiten in ein Heft einfügen, Bilder einfügen. „Als PDF teilen“ öffnet auf dem iPad das Teilen-Menü (AirDrop, Mail, Dateien).
 - **Austausch mit dem Mac:** „Als Inkleaf-Datei sichern“ erzeugt eine `.inkleaf`-Datei. Darin steht das Heft im gleichen JSON-Aufbau wie `heft.json` der Mac-App, dazu die PDFs. „Alles sichern“ macht eine Sicherung der ganzen Bibliothek. „Datei öffnen“ liest beides wieder ein, außerdem eine `heft.json` direkt vom Mac und ältere `.blattwerk`-Dateien.
@@ -49,6 +54,7 @@ Wenn sich Dateien der App ändern, vor dem Hochladen `./neue-version.sh` ausfüh
 - `js/render.js`, `js/shapes.js`: Zeichnen, Papier, Formerkennung
 - `js/pdfdocs.js`, `js/pdfexport.js`: PDF lesen (pdf.js) und PDF schreiben (eigener Schreiber, Striche und Text als Vektoren)
 - `js/store.js`, `js/db.js`: Speichern in IndexedDB, Import und Export
+- `js/cards.js`, `js/cardsview.js`: Lernkarten (Lernplan wie `Lernkarten.swift`) und ihre Ansichten
 - `sw.js`, `manifest.webmanifest`, `icons/`: Offline-Modus und Home-Bildschirm
 - `vendor/pdfjs/`: pdf.js 4.10.38 (Apache-2.0, siehe `vendor/pdfjs/LICENSE`)
 
@@ -58,3 +64,6 @@ Wenn sich Dateien der App ändern, vor dem Hochladen `./neue-version.sh` ausfüh
 - Die Mac-App Blattwerk kann `.inkleaf`-Dateien noch nicht öffnen. Dafür braucht sie eine Importfunktion, die `notebook` als `heft.json` und `files` als Dateien in den Heft-Ordner schreibt.
 - Im PDF-Export sind importierte Arbeitsblätter ein hochaufgelöstes Bild. Eigene Striche und getippter Text bleiben scharf.
 - Keine Handschrifterkennung für die Suche wie am Mac. Mit dem Pencil kann man aber in Textfelder schreiben.
+- Das Abdeckband steht im Heft-JSON in einem eigenen Feld `tapes` je Seite. Die Mac-App liest solche Hefte, zeigt das Band aber (noch) nicht.
+- Lernkarten-Stapel stecken in der Sicherung („Alles sichern“) im gleichen Aufbau wie `stapel.json` der Mac-App. Die Mac-App hat dafür noch keinen Import.
+- Eine Lernkarte merkt sich die Seitennummer. Werden Seiten danach umsortiert, springt „Im Heft zeigen“ auf die alte Nummer (wie am Mac).

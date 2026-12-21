@@ -5,6 +5,8 @@ import { exportPDF } from './pdfexport.js';
 import { icon, esc, h, $, $$, toast, dialog, confirmDialog, menu, pickFiles, shareFile, busy } from './ui.js';
 import { paperChip } from './editor.js';
 import { usage } from './db.js';
+import { decks } from './cards.js';
+import { deckGrid, newDeckDialog, deckMenu, editDeck, study } from './cardsview.js';
 
 export class Library {
   constructor(root, { open }) {
@@ -14,7 +16,8 @@ export class Library {
     this.query = '';
     this.sort = localStorage.getItem('inkleaf.sortierung') || 'zuletzt';
     this.build();
-    this.off = lib.onChange(() => this.render());
+    const offA = lib.onChange(() => this.render()), offB = decks.onChange(() => this.render());
+    this.off = () => { offA(); offB(); };
     this.render();
   }
 
@@ -41,6 +44,7 @@ export class Library {
           </div>
         </header>
         <div class="install-hint" hidden></div>
+        <div class="install-hint backup-hint" hidden></div>
         <div class="shelf-bar"><span class="count muted"></span>
           <select class="sort" aria-label="Sortierung">
             <option value="zuletzt">Zuletzt bearbeitet</option><option value="name">Name</option><option value="erstellt">Erstellt</option>
@@ -58,7 +62,23 @@ export class Library {
     this.el.addEventListener('dragover', e => { e.preventDefault(); });
     this.el.addEventListener('drop', e => { e.preventDefault(); this.importFiles([...e.dataTransfer.files]); });
     this.installHint();
+    this.backupHint();
     this.storage();
+  }
+
+  // Erinnerung an eine Sicherung: Safari kann Website-Daten in seltenen Fällen löschen.
+  backupHint() {
+    const el = $('.backup-hint', this.el);
+    const last = +localStorage.getItem('inkleaf.letzte-sicherung') || 0;
+    const snooze = +localStorage.getItem('inkleaf.sicherung-spaeter') || 0;
+    const real = lib.notebooks.filter(n => !n.trashed && n.title !== 'Willkommen bei Inkleaf');
+    const oldest = Math.min(...real.map(n => n.created), Date.now());
+    const due = real.length && Date.now() - Math.max(last, oldest) > 7 * 864e5 && Date.now() > snooze;
+    el.hidden = !due;
+    if (!due) return;
+    const days = last ? Math.round((Date.now() - last) / 864e5) : 0;
+    el.innerHTML = `${icon('download')}<div><strong>${last ? `Deine letzte Sicherung ist ${days} Tage her.` : 'Du hast noch keine Sicherung gemacht.'}</strong> Eine Sicherungsdatei in der Dateien-App oder in iCloud schützt deine Hefte, falls mit dem iPad etwas passiert.
+      <div class="row" style="margin-top:8px"><button class="btn primary small" data-a="backup">Jetzt sichern</button><button class="btn ghost small" data-a="backup-later">Später</button></div></div>`;
   }
 
   async storage() {
@@ -95,18 +115,20 @@ export class Library {
     if (s === 'alle') return 'Alle Hefte';
     if (s === 'favoriten') return 'Favoriten';
     if (s === 'papierkorb') return 'Papierkorb';
+    if (s === 'lernkarten') return 'Lernkarten';
     return lib.folders.find(f => f.id === s)?.name || 'Alle Hefte';
   }
 
   render() {
-    if (this.section !== 'alle' && this.section !== 'favoriten' && this.section !== 'papierkorb' && !lib.folders.some(f => f.id === this.section)) this.section = 'alle';
+    if (!['alle', 'favoriten', 'papierkorb', 'lernkarten'].includes(this.section) && !lib.folders.some(f => f.id === this.section)) this.section = 'alle';
     sessionStorage.setItem('inkleaf.fach', this.section);
     const live = lib.notebooks.filter(n => !n.trashed);
-    const count = s => s === 'alle' ? live.length : s === 'favoriten' ? live.filter(n => n.favorite).length : s === 'papierkorb' ? lib.notebooks.length - live.length : live.filter(n => n.folder === s).length;
+    const count = s => s === 'lernkarten' ? (decks.totalDue() || '') : s === 'alle' ? live.length : s === 'favoriten' ? live.filter(n => n.favorite).length : s === 'papierkorb' ? lib.notebooks.length - live.length : live.filter(n => n.folder === s).length;
     const item = (id, name, ic, color) => `<button class="sec ${this.section === id ? 'on' : ''}" data-sec="${esc(id)}">${color ? `<i class="dot" style="--c:${css(color)}"></i>` : icon(ic)}<span>${esc(name)}</span><small>${count(id)}</small></button>`;
     $('.sections', this.el).innerHTML = `
       ${item('alle', 'Alle Hefte', 'pages')}
       ${item('favoriten', 'Favoriten', 'star')}
+      ${item('lernkarten', 'Lernkarten', 'cards')}
       <div class="sec-head"><span>Fächer</span><button class="mini" data-a="new-folder" aria-label="Neues Fach">${icon('plus')}</button></div>
       ${lib.folders.map(f => item(f.id, f.name, 'folder', f.color)).join('') || '<p class="muted tiny">Noch keine Fächer. Lege z. B. „Mathe“ oder „Bio“ an.</p>'}
       <div class="sec-gap"></div>
@@ -124,6 +146,12 @@ export class Library {
     }
     grid.hidden = false; results.hidden = true;
     $('.shelf-bar', this.el).hidden = false;
+    if (this.section === 'lernkarten') {
+      $('.shelf-bar', this.el).hidden = true;
+      const due = decks.totalDue();
+      grid.innerHTML = (decks.list.length ? `<div class="trash-bar"><span class="muted">${due ? `Heute ${due === 1 ? 'ist 1 Karte' : `sind ${due} Karten`} dran.` : 'Für heute ist alles gelernt.'}</span><button class="btn primary" data-a="new-deck">${icon('plus')}Neuer Stapel</button></div>` : '') + deckGrid();
+      return;
+    }
     const list = this.visible();
     $('.count', this.el).textContent = list.length === 1 ? '1 Heft' : `${list.length} Hefte`;
     if (!list.length) {
@@ -134,6 +162,7 @@ export class Library {
       return;
     }
     grid.innerHTML = list.map(nb => this.card(nb)).join('');
+    if (folder && decks.list.some(d => d.folder === folder.id)) grid.insertAdjacentHTML('beforeend', `<h2 class="grid-head">Lernkarten in ${esc(folder.name)}</h2>${deckGrid(folder.id)}`);
     if (this.section === 'papierkorb') grid.insertAdjacentHTML('afterbegin', `<div class="trash-bar"><span class="muted">Hefte im Papierkorb kannst du wiederherstellen.</span><button class="btn ghost danger" data-a="empty-trash">${icon('trash')}Papierkorb leeren</button></div>`);
   }
 
@@ -193,6 +222,9 @@ export class Library {
       return;
     }
     if (b.dataset.card) { this.cardMenu(b, lib.get(b.dataset.card)); return; }
+    if (b.dataset.study) { const d = decks.get(b.dataset.study); if (d) study(d); return; }
+    if (b.dataset.deckEdit) { const d = decks.get(b.dataset.deckEdit); if (d) editDeck(d); return; }
+    if (b.dataset.deckMenu) { const d = decks.get(b.dataset.deckMenu); if (d) deckMenu(b, d); return; }
     switch (b.dataset.a) {
       case 'new': this.newNotebook(); break;
       case 'import-pdf': pickFiles('application/pdf,.pdf', true).then(fs => this.importFiles(fs)); break;
@@ -202,6 +234,8 @@ export class Library {
       case 'backup': this.backup(); break;
       case 'help': help(); break;
       case 'empty-trash': this.emptyTrash(); break;
+      case 'new-deck': newDeckDialog(lib.folders.some(f => f.id === this.section) ? this.section : null).then(d => d && editDeck(d)); break;
+      case 'backup-later': localStorage.setItem('inkleaf.sicherung-spaeter', String(Date.now() + 3 * 864e5)); this.backupHint(); break;
       case 'hint-x': localStorage.setItem('inkleaf.hinweis-weg', '1'); $('.install-hint', this.el).hidden = true; break;
     }
   }
@@ -330,7 +364,7 @@ export class Library {
 
   async backup() {
     const b = busy('Sicherung wird erstellt …');
-    try { const f = await lib.exportAll(); b.done(); await shareFile(f); localStorage.setItem('inkleaf.letzte-sicherung', String(Date.now())); }
+    try { const f = await lib.exportAll(); b.done(); await shareFile(f); localStorage.setItem('inkleaf.letzte-sicherung', String(Date.now())); this.backupHint(); }
     catch (e) { b.done(); console.error(e); toast('Die Sicherung ist fehlgeschlagen.'); }
   }
 
@@ -350,15 +384,24 @@ export function help() {
         <li>Strich am Ende <b>kurz halten</b>: Linie, Kreis, Dreieck oder Rechteck werden gerade. Linien rasten waagerecht, senkrecht und bei 45° ein.</li>
         <li>Der <b>Textmarker</b> liegt immer unter der Schrift und bleibt beim Halten gerade.</li>
         <li><b>Radierer</b>: „Ganze Striche“ entfernt einen Strich auf einmal, „Genau“ radiert nur die Stelle. „Nur Textmarker“ lässt die Schrift stehen.</li>
-        <li><b>Lasso</b>: Umkreisen, dann verschieben, an der Ecke größer ziehen, umfärben, kopieren oder löschen.</li>
+        <li><b>Lasso</b>: Umkreisen, dann verschieben, an der Ecke größer ziehen, umfärben, kopieren, löschen oder <b>als Lernkarte</b> speichern.</li>
+        <li><b>Zwei Finger kurz tippen</b> = Rückgängig, <b>drei Finger</b> = Wiederholen.</li>
+        <li><b>Abdeckband</b> ${icon('tape', 'inline')}: Über Vokabeln oder Formeln ziehen, um sie abzudecken. Antippen deckt auf und wieder zu, so lernst du direkt im Heft.</li>
         <li><b>Text</b>: Mit dem Text-Werkzeug auf die Seite tippen. Mit dem Pencil kannst du ins Textfeld schreiben, das iPad macht daraus Text.</li>
       </ul>
       <h3>Hefte</h3>
       <ul>
         <li>Arbeitsblätter als PDF importieren und direkt darauf schreiben. Fertig? „Als PDF teilen“ schickt es per AirDrop, Mail oder in die Dateien-App.</li>
-        <li>Seitenübersicht ${icon('pages', 'inline')}: Seiten springen, verschieben, duplizieren, Lesezeichen setzen.</li>
+        <li>Seitenübersicht ${icon('pages', 'inline')}: Seiten springen, duplizieren, Lesezeichen setzen. Ein Vorschaubild kurz halten und ziehen, um Seiten umzusortieren.</li>
+        <li>Unter ⋯ im Heft: Tabelle einfügen, Bild oder Foto einfügen, zu einer Seite springen.</li>
         <li>Gelöschte Hefte liegen erst im Papierkorb.</li>
         <li>Die Suche findet Titel, getippten Text und Text in PDFs und springt direkt zur Seite.</li>
+      </ul>
+      <h3>Lernkarten</h3>
+      <ul>
+        <li>Stapel anlegen und Karten eintippen oder eine Vokabelliste einfügen (z. B. „house - Haus“, eine Karte pro Zeile).</li>
+        <li>Im Heft mit dem Lasso etwas umkreisen und ${icon('cards', 'inline')} antippen: Der Ausschnitt wird zur Karte.</li>
+        <li>Beim Lernen bewertest du dich selbst. Was du gut weißt, kommt seltener wieder, was du vergessen hast, bald noch mal.</li>
       </ul>
       <h3>Wo sind meine Hefte?</h3>
       <p>Nur auf diesem Gerät, in diesem Browser. Kein Konto, kein Server. Füge Inkleaf zum Home-Bildschirm hinzu, dann bleibt alles sicher gespeichert. Mit „Alles sichern“ machst du ab und zu eine Sicherungsdatei. Eine Inkleaf-Datei öffnest du über „Datei öffnen“, auch auf einem anderen Gerät.</p>

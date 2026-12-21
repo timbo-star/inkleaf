@@ -3,6 +3,7 @@ import { db } from './db.js';
 import { newNotebook, newPage, uuid, toMac, fromMac, folderToMac, folderFromMac, blobToB64, b64ToBlob, mimeOf, COVERS } from './model.js';
 import { readPDF, renderPDFPage, forgetDocs } from './pdfdocs.js';
 import { renderPage } from './render.js';
+import { decks } from './cards.js';
 
 export const lib = {
   notebooks: [],
@@ -35,17 +36,26 @@ export const lib = {
     this.pending.set(nb.id, entry);
     setStatus('saving');
   },
+  failures: 0,
   async write(nb) {
     const p = this.pending.get(nb.id);
+    clearTimeout(p?.t);
     this.pending.delete(nb.id);
     try {
       await db.put('notebooks', nb.id, nb);
-      if (p?.thumb) await this.makeThumb(nb);
-      setStatus(this.pending.size ? 'saving' : 'saved');
     } catch (e) {
+      // Nicht aufgeben: später noch einmal versuchen, bis es klappt. Die Daten bleiben solange im Speicher.
       console.error(e);
+      this.failures++;
       setStatus('error');
+      saveProblem(e);
+      if (!this.pending.has(nb.id)) this.pending.set(nb.id, { thumb: p?.thumb, t: setTimeout(() => this.write(nb), Math.min(30000, 2000 * this.failures)) });
+      return false;
     }
+    if (this.failures) { this.failures = 0; problemShown = 0; }
+    setStatus(this.pending.size ? 'saving' : 'saved');
+    if (p?.thumb) await this.makeThumb(nb).catch(e => console.warn('Vorschaubild', e));
+    return true;
   },
   async flush() {
     const ids = [...this.pending.keys()];
@@ -66,6 +76,10 @@ export const lib = {
     const images = await this.imagesOf(nb, [page]);
     renderPage(cv.getContext('2d'), page, s, { bg, images, boost: 2 });
     const url = cv.toDataURL('image/jpeg', 0.8);
+    // Grafikspeicher sofort freigeben (iPadOS hat dafür eine feste Grenze)
+    cv.width = cv.height = 0;
+    if (bg) bg.width = bg.height = 0;
+    for (const b of Object.values(images)) b.close?.();
     this.thumbs.set(nb.id, url);
     await db.put('meta', 'thumb:' + nb.id, url);
     this.emit();
@@ -169,7 +183,7 @@ export const lib = {
       for (const [name, blob] of Object.entries(await db.filesOf(nb.id))) files[name] = await blobToB64(blob);
       books.push({ notebook: toMac(nb), files });
     }
-    const json = JSON.stringify({ format: 'inkleaf-bibliothek', version: 1, app: 'Inkleaf Web', folders: this.folders.map(folderToMac), notebooks: books });
+    const json = JSON.stringify({ format: 'inkleaf-bibliothek', version: 1, app: 'Inkleaf Web', folders: this.folders.map(folderToMac), notebooks: books, decks: await decks.exportData() });
     const d = new Date();
     return new File([json], `Inkleaf-Sicherung-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.inkleaf`, { type: 'application/json' });
   },
@@ -180,6 +194,7 @@ export const lib = {
       for (const f of data.folders || []) if (!this.folders.some(x => x.id === (f.id || '').toUpperCase())) this.folders.push(folderFromMac(f));
       await this.saveFolders();
       entries = data.notebooks || [];
+      if (data.decks?.length) await decks.importData(data.decks);
     } else if (/^(inkleaf|blattwerk)-heft$/.test(data.format)) entries = [{ notebook: data.notebook, files: data.files }];
     else if (data.pages && data.title !== undefined) entries = [{ notebook: data, files: {} }]; // heft.json direkt vom Mac
     else throw new Error('Das ist keine Inkleaf-Datei.');
@@ -207,12 +222,23 @@ export const lib = {
 
 export const safeName = s => (s || 'Heft').replace(/[\\/:*?"<>|]+/g, '-').trim().slice(0, 80) || 'Heft';
 
+// Meldung, wenn Speichern nicht klappt (höchstens alle 20 Sekunden).
+let problemShown = 0;
+function saveProblem(e) {
+  if (Date.now() - problemShown < 20000) return;
+  problemShown = Date.now();
+  const full = e?.name === 'QuotaExceededError' || /quota|space/i.test(e?.message || '');
+  import('./ui.js').then(({ toast }) => toast(full
+    ? 'Der Speicher auf diesem iPad ist voll. Lösche alte Hefte oder große PDFs, sonst gehen neue Striche verloren.'
+    : 'Speichern hat gerade nicht geklappt. Inkleaf versucht es weiter. Zur Sicherheit: Heft über ⋯ als Datei sichern.', 6500));
+}
+
 let statusEl = null;
 export function setStatus(s) {
-  statusEl ??= document.getElementById('save-state');
+  if (!statusEl?.isConnected) statusEl = document.getElementById('save-state');
   if (!statusEl) return;
   statusEl.dataset.state = s;
-  statusEl.textContent = s === 'saving' ? 'Speichert …' : s === 'error' ? 'Speichern fehlgeschlagen' : 'Gespeichert';
+  statusEl.textContent = s === 'saving' ? 'Speichert …' : s === 'error' ? 'Nicht gespeichert – neuer Versuch …' : 'Gespeichert';
 }
 
 addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') lib.flush(); });

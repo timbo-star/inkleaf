@@ -1,16 +1,25 @@
 // Offline-Modus: alle Dateien der App liegen nach dem ersten Besuch auf dem Gerät.
 // Nach jeder Änderung an der App ./neue-version.sh ausführen, damit Geräte die neue Fassung laden.
-const VERSION = 'inkleaf-e20738018c';
+const VERSION = 'inkleaf-303f7ed5ca';
 const CORE = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/main.js', 'js/db.js', 'js/model.js', 'js/render.js', 'js/pdfdocs.js', 'js/pdfexport.js',
-  'js/store.js', 'js/ui.js', 'js/shapes.js', 'js/editor.js', 'js/library.js',
+  'js/store.js', 'js/ui.js', 'js/shapes.js', 'js/editor.js', 'js/library.js', 'js/cards.js', 'js/cardsview.js',
   'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/maskable-512.png',
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));
+  // Bei wackeligem Netz nicht gleich aufgeben: erst alles auf einmal, sonst Datei für Datei mit zweitem Versuch.
+  e.waitUntil(caches.open(VERSION).then(async c => {
+    try { await c.addAll(CORE); }
+    catch {
+      for (const url of CORE) {
+        if (await c.match(url)) continue;
+        try { await c.add(url); } catch { await new Promise(r => setTimeout(r, 1500)); await c.add(url); }
+      }
+    }
+  }).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {

@@ -15,6 +15,8 @@ export const PAPERS = [
 const c = (r, g, b, a = 1) => ({ r, g, b, a });
 export const INK = [c(0.11, 0.11, 0.13), c(0.14, 0.36, 0.82), c(0.82, 0.18, 0.18), c(0.10, 0.56, 0.32), c(0.56, 0.27, 0.78), c(0.94, 0.52, 0.10)];
 export const MARKER = [c(1.0, 0.89, 0.10), c(0.50, 0.93, 0.40), c(1.0, 0.56, 0.76), c(0.42, 0.80, 1.0), c(1.0, 0.66, 0.26)];
+// Abdeckband (zum Lernen): verdeckt Stellen, Tippen deckt auf.
+export const TAPES = [c(0.55, 0.80, 0.68), c(0.96, 0.66, 0.70), c(0.98, 0.82, 0.45), c(0.58, 0.74, 0.95)];
 export const COVERS = [c(0.20, 0.45, 0.85), c(0.86, 0.30, 0.30), c(0.16, 0.62, 0.42), c(0.95, 0.65, 0.15), c(0.58, 0.35, 0.80), c(0.20, 0.68, 0.74), c(0.90, 0.42, 0.62), c(0.40, 0.42, 0.48)];
 
 export const css = (col, alpha) => `rgba(${Math.round(col.r * 255)},${Math.round(col.g * 255)},${Math.round(col.b * 255)},${alpha ?? col.a})`;
@@ -137,7 +139,10 @@ export function toMac(nb) {
     id: nb.id, title: nb.title, tags: nb.tags || [], cover: rgba(nb.cover), favorite: !!nb.favorite, trashed: !!nb.trashed,
     created: toSwiftDate(nb.created), modified: toSwiftDate(nb.modified),
     pages: nb.pages.map(p => {
-      const q = { id: p.id, size: [p.size.w, p.size.h], paper: p.paper, items: p.items.map(itemToMac) };
+      const q = { id: p.id, size: [p.size.w, p.size.h], paper: p.paper, items: p.items.filter(i => i.type !== 'tape').map(itemToMac) };
+      // Abdeckband kennt die Mac-App (noch) nicht: eigenes Feld, das sie beim Lesen einfach überspringt.
+      const tapes = p.items.filter(i => i.type === 'tape');
+      if (tapes.length) q.tapes = tapes.map(t => ({ id: t.id, frame: rect(t.frame), color: rgba(t.color) }));
       if (p.pdf) q.pdf = { file: p.pdf.file, index: p.pdf.index };
       if (p.pdfText) q.pdfText = p.pdfText;
       if (p.inkText) q.inkText = p.inkText;
@@ -162,7 +167,8 @@ export function fromMac(m) {
       size: Array.isArray(p.size) ? { w: p.size[0], h: p.size[1] } : { ...A4 },
       paper: paperIds.includes(p.paper) ? p.paper : 'blanko',
       pdf: p.pdf ? { file: p.pdf.file, index: p.pdf.index } : null,
-      items: (p.items || []).map(itemFromMac).filter(Boolean),
+      items: [...(p.items || []).map(itemFromMac).filter(Boolean),
+        ...(p.tapes || []).map(t => ({ id: (t.id || uuid()).toUpperCase(), type: 'tape', frame: unrect(t.frame), color: t.color ? rgba(t.color) : TAPES[0] }))],
       pdfText: p.pdfText, inkText: p.inkText, inkSig: p.inkSig, bookmark: !!p.bookmark,
     })),
   };

@@ -2,7 +2,7 @@
 // Stores: notebooks (Heft-Objekte), folders (Fächer), files (PDFs/Bilder eines Hefts), meta (Einstellungen, Vorschaubilder).
 
 const NAME = 'inkleaf';
-const VERSION = 1;
+const VERSION = 2;
 let dbp = null;
 
 function open() {
@@ -11,12 +11,19 @@ function open() {
     const r = indexedDB.open(NAME, VERSION);
     r.onupgradeneeded = () => {
       const db = r.result;
-      for (const s of ['notebooks', 'folders', 'files', 'meta']) {
+      for (const s of ['notebooks', 'folders', 'files', 'meta', 'decks']) {
         if (!db.objectStoreNames.contains(s)) db.createObjectStore(s);
       }
     };
-    r.onsuccess = () => resolve(r.result);
-    r.onerror = () => reject(r.error);
+    r.onsuccess = () => {
+      const db = r.result;
+      // iPadOS trennt die Verbindung manchmal, wenn die App lange im Hintergrund war: dann neu verbinden.
+      db.onclose = () => { dbp = null; };
+      db.onversionchange = () => { db.close(); dbp = null; };
+      resolve(db);
+    };
+    r.onerror = () => { dbp = null; reject(r.error); };
+    r.onblocked = () => console.warn('Speicher ist in einem anderen Fenster noch offen.');
   });
   return dbp;
 }
@@ -28,12 +35,23 @@ function req(r) {
   });
 }
 
-async function tx(store, mode, fn) {
-  const db = await open();
+// Verbindungsfehler (z. B. „Connection to Indexed Database server lost“) einmal mit neuer Verbindung wiederholen.
+const lostConnection = e => e && (e.name === 'InvalidStateError' || e.name === 'UnknownError' || /connection|closing|closed/i.test(e.message || ''));
+
+async function tx(store, mode, fn, retry = true) {
+  try {
+    return await run(await open(), store, mode, fn);
+  } catch (e) {
+    if (retry && lostConnection(e)) { dbp = null; return tx(store, mode, fn, false); }
+    throw e;
+  }
+}
+
+function run(db, store, mode, fn) {
   return new Promise((resolve, reject) => {
     const t = db.transaction(store, mode);
     let out;
-    Promise.resolve(fn(t.objectStore(store))).then(v => { out = v; });
+    Promise.resolve(fn(t.objectStore(store))).then(v => { out = v; }, () => { /* meldet t.onerror */ });
     t.oncomplete = () => resolve(out);
     t.onerror = () => reject(t.error);
     t.onabort = () => reject(t.error || new Error('Abgebrochen'));

@@ -159,5 +159,21 @@ export function renderPage(ctx, page, scale, { bg = null, images = {}, text = tr
   for (const it of page.items) if (it.type === 'image' && images[it.file]) ctx.drawImage(images[it.file], it.frame.x, it.frame.y, it.frame.w, it.frame.h);
   drawInk(ctx, page.items);
   if (text) for (const it of page.items) if (it.type === 'text') drawTextBox(ctx, it);
+  for (const it of page.items) if (it.type === 'tape') drawTape(ctx, it);
+  ctx.restore();
+}
+
+// Abdeckband in Vorschaubildern: deckend, mit feinen Streifen.
+export function drawTape(ctx, t) {
+  const { x, y, w, h } = t.frame;
+  ctx.save();
+  ctx.fillStyle = css(t.color);
+  ctx.beginPath();
+  ctx.roundRect ? ctx.roundRect(x, y, w, h, 3) : ctx.rect(x, y, w, h);
+  ctx.fill();
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = 3;
+  for (let k = -h; k < w; k += 9) { ctx.beginPath(); ctx.moveTo(x + k, y + h); ctx.lineTo(x + k + h, y); ctx.stroke(); }
   ctx.restore();
 }

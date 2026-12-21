@@ -1,5 +1,6 @@
 // Start: Bibliothek laden, Heft öffnen, Offline-Modus einschalten.
 import { lib } from './store.js';
+import { decks } from './cards.js';
 import { persist } from './db.js';
 import { Library, help } from './library.js';
 import { Editor } from './editor.js';
@@ -12,6 +13,7 @@ let view = null;
 async function start() {
   try {
     await lib.load();
+    await decks.load();
   } catch (e) {
     console.error(e);
     app.innerHTML = '<div class="fatal"><h1>Inkleaf kann hier nichts speichern</h1><p>Dieser Browser erlaubt keinen Speicher (z. B. im privaten Modus). Öffne Inkleaf in einem normalen Safari-Fenster.</p></div>';
@@ -76,7 +78,19 @@ async function welcome() {
   await lib.makeThumb(nb);
 }
 
-window.addEventListener('error', e => console.error(e.error || e.message));
+// Unerwartete Fehler: nichts verlieren, kurz Bescheid geben, weiterarbeiten.
+let lastOops = 0;
+function oops(err) {
+  console.error(err);
+  const name = err?.name || '', msg = String(err?.message || err || '');
+  if (/AbortError|RenderingCancelled/.test(name) || /ResizeObserver|Rendering cancelled|aborted/i.test(msg)) return;
+  lib.flush().catch(() => {});
+  if (Date.now() - lastOops < 15000) return;
+  lastOops = Date.now();
+  toast('Da hat gerade etwas nicht geklappt. Deine Hefte sind gespeichert, du kannst einfach weitermachen.', 4500);
+}
+addEventListener('error', e => oops(e.error || e.message));
+addEventListener('unhandledrejection', e => oops(e.reason));
 window.inkleafHelp = help;
 
 start();
