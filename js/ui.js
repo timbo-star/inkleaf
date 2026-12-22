@@ -103,7 +103,7 @@ export function dialog({ title, text = '', fields = [], ok = 'OK', cancel = 'Abb
     el.addEventListener('pointerdown', e => { if (e.target === el) close(null); });
     el.addEventListener('keydown', e => { if (e.key === 'Escape') close(null); });
     const first = $('input, textarea', el);
-    if (first) { first.focus(); first.select?.(); } else $('button[type=submit]', el).focus();
+    if (first) { first.focus(); first.select?.(); } else $('button[type=submit]', el).focus({ preventScroll: true });
     onOpen?.(el);
   });
 }

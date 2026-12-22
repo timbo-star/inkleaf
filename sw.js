@@ -1,6 +1,6 @@
 // Offline-Modus: alle Dateien der App liegen nach dem ersten Besuch auf dem Gerät.
 // Nach jeder Änderung an der App ./neue-version.sh ausführen, damit Geräte die neue Fassung laden.
-const VERSION = 'inkleaf-50d190080b';
+const VERSION = 'inkleaf-07b3dad922';
 const CORE = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/main.js', 'js/db.js', 'js/model.js', 'js/render.js', 'js/pdfdocs.js', 'js/pdfexport.js',
