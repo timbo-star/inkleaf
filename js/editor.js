@@ -165,7 +165,10 @@ export class Editor {
 
   fitZoom() {
     const maxW = Math.max(...this.nb.pages.map(p => p.size.w), 595);
-    const avail = this.scroller.clientWidth - 2 * PAD;
+    // Am Computer nimmt der Rollbalken Platz weg. Seine Breite immer abziehen, auch wenn er gerade nicht da ist:
+    // Sonst wird die Seite ohne Balken breiter, braucht dadurch wieder einen Balken, wird schmaler … und flackert endlos.
+    this.barW = Math.max(this.barW || 0, this.scroller.offsetWidth - this.scroller.clientWidth);
+    const avail = this.scroller.offsetWidth - this.barW - 2 * PAD;
     return clamp(avail / maxW, 0.35, 2.2);
   }
 
