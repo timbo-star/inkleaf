@@ -8,6 +8,9 @@ import { usage } from './db.js';
 import { decks } from './cards.js';
 import { deckGrid, newDeckDialog, deckMenu, editDeck, study } from './cardsview.js';
 
+// Feedback-Formular (Google Formulare, ohne Anmeldung)
+const FEEDBACK = 'https://docs.google.com/forms/d/e/1FAIpQLSfwG23HV8kfC-SNMwX3TP5dWUhV_0zBfGk4tDjUYoNaSX7hlA/viewform';
+
 // Link zur App ohne Zusätze, die Instagram und andere anhängen.
 const appLink = () => location.origin + location.pathname;
 
@@ -58,6 +61,7 @@ export class Library {
         <div class="side-foot">
           <button class="side-link" data-a="backup">${icon('download')}Alles sichern</button>
           <button class="side-link" data-a="help">${icon('info')}So funktioniert’s</button>
+          <a class="side-link" data-feedback href="${FEEDBACK}" target="_blank" rel="noopener">${icon('chat')}Feedback geben</a>
           <p class="storage muted"></p>
         </div>
       </aside>
@@ -79,6 +83,7 @@ export class Library {
           </select></div>
         <div class="grid" role="list"></div>
         <div class="results" hidden></div>
+        <p class="feedback-foot muted">Klappt etwas nicht oder fehlt dir was? <a data-feedback href="${FEEDBACK}" target="_blank" rel="noopener">Feedback geben</a></p>
       </main>
     </section>`);
     this.root.append(this.el);
@@ -87,6 +92,9 @@ export class Library {
     const inp = $('.search input', this.el);
     inp.addEventListener('input', () => { this.query = inp.value.trim(); this.render(); });
     this.el.addEventListener('click', e => this.onClick(e));
+    $$('[data-feedback]', this.el).forEach(a => a.addEventListener('click', e => {
+      if (navigator.onLine === false) { e.preventDefault(); toast('Für das Feedback brauchst du kurz Internet.'); }
+    }));
     this.el.addEventListener('dragover', e => { e.preventDefault(); });
     this.el.addEventListener('drop', e => { e.preventDefault(); this.importFiles([...e.dataTransfer.files]); });
     this.installHint();

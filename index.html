@@ -13,11 +13,36 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="css/app.css">
+<script>
+// Wenn beim Laden eine Datei fehlt (wackeliges Netz), startet Inkleaf von selbst neu und bleibt nicht hängen.
+(function () {
+  var failed = false, KEY = 'inkleaf.startversuch';
+  function message(text) {
+    var boot = document.querySelector('.boot');
+    if (!boot || document.getElementById('boot-again')) return;
+    boot.querySelector('p').textContent = text;
+    var b = document.createElement('button');
+    b.id = 'boot-again'; b.className = 'btn primary'; b.textContent = 'Nochmal versuchen';
+    b.onclick = function () { location.reload(); };
+    boot.appendChild(b);
+  }
+  window.inkleafBootFail = function () {
+    if (failed) return;
+    failed = true;
+    var n = 99;
+    try { n = +sessionStorage.getItem(KEY) || 0; sessionStorage.setItem(KEY, n + 1); } catch (e) { /* ohne Speicher nur die Meldung zeigen */ }
+    if (n < 3) setTimeout(function () { location.reload(); }, 700 * (n + 1));
+    else message('Inkleaf konnte nicht ganz geladen werden. Prüf kurz dein Internet.');
+  };
+  addEventListener('load', function () { if (!failed) try { sessionStorage.removeItem(KEY); } catch (e) { /* egal */ } });
+  setTimeout(function () { if (!failed) message('Das Laden dauert länger als sonst. Prüf kurz dein Internet.'); }, 20000);
+})();
+</script>
+<link rel="stylesheet" href="css/app.css" onerror="inkleafBootFail()">
 </head>
 <body>
 <div id="app"><div class="boot"><img src="icons/icon-192.png" alt=""><p>Inkleaf wird geladen …</p></div></div>
 <noscript><p style="padding:2rem">Inkleaf braucht JavaScript.</p></noscript>
-<script type="module" src="js/main.js"></script>
+<script type="module" src="js/main.js" onerror="inkleafBootFail()"></script>
 </body>
 </html>
