@@ -132,6 +132,8 @@ button:disabled { opacity: .35; cursor: default; }
 
 a.side-link { color: inherit; text-decoration: none; }
 .feedback-foot { display: none; margin: 36px 0 0; text-align: center; font-size: 14px; }
+.feedback-foot button { color: var(--muted); text-decoration: underline; padding: 8px 4px; }
+.help a { color: var(--leaf-2); }
 .feedback-foot a { color: var(--leaf-2); font-weight: 600; display: inline-block; padding: 8px 4px; }
 @media (max-width: 860px) {
   .feedback-foot { display: block; }

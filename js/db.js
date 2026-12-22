@@ -58,9 +58,20 @@ function run(db, store, mode, fn) {
   });
 }
 
+// Private Safari-Fenster können keine Dateien (Blobs) ablegen. Dann werden stattdessen die reinen Bytes gespeichert.
+const unpack = v => (v && v.bytes instanceof ArrayBuffer && v.alsDatei ? new Blob([v.bytes], { type: v.type }) : v);
+async function put(store, key, value) {
+  const save = v => tx(store, 'readwrite', s => { s.put(v, key); });
+  try { await save(value); }
+  catch (e) {
+    if (!(value instanceof Blob) || e?.name === 'QuotaExceededError') throw e;
+    await save({ alsDatei: true, type: value.type, bytes: await value.arrayBuffer() });
+  }
+}
+
 export const db = {
-  get: (store, key) => tx(store, 'readonly', s => req(s.get(key))),
-  put: (store, key, value) => tx(store, 'readwrite', s => { s.put(value, key); }),
+  get: (store, key) => tx(store, 'readonly', s => req(s.get(key))).then(unpack),
+  put,
   del: (store, key) => tx(store, 'readwrite', s => { s.delete(key); }),
   all: (store) => tx(store, 'readonly', s => req(s.getAll())),
   keys: (store) => tx(store, 'readonly', s => req(s.getAllKeys())),

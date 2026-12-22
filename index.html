@@ -2,6 +2,9 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
+<!-- Sperre: Inkleaf darf nur mit der eigenen Adresse sprechen. Die Prüfsumme (sha256) setzt ./neue-version.sh. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-Hflq4I3phn+yIiwURkYZxzZf/UVuHugGimcKPrSs99w='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' blob: data:; connect-src 'self' blob: data:; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'">
+<meta name="referrer" content="same-origin">
 <title>Inkleaf</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="description" content="Inkleaf: Notizen mit dem Apple Pencil, Hefte, Fächer und PDF-Arbeitsblätter. Läuft offline, alles bleibt auf dem Gerät.">
@@ -26,23 +29,28 @@
     b.onclick = function () { location.reload(); };
     boot.appendChild(b);
   }
-  window.inkleafBootFail = function () {
+  function fail() {
     if (failed) return;
     failed = true;
     var n = 99;
     try { n = +sessionStorage.getItem(KEY) || 0; sessionStorage.setItem(KEY, n + 1); } catch (e) { /* ohne Speicher nur die Meldung zeigen */ }
     if (n < 3) setTimeout(function () { location.reload(); }, 700 * (n + 1));
     else message('Inkleaf konnte nicht ganz geladen werden. Prüf kurz dein Internet.');
-  };
+  }
+  // Ladefehler von Programm und Aussehen abfangen (Bilder sind nicht so wichtig)
+  addEventListener('error', function (e) {
+    var t = e.target;
+    if (t && (t.tagName === 'SCRIPT' || (t.tagName === 'LINK' && t.rel === 'stylesheet'))) fail();
+  }, true);
   addEventListener('load', function () { if (!failed) try { sessionStorage.removeItem(KEY); } catch (e) { /* egal */ } });
   setTimeout(function () { if (!failed) message('Das Laden dauert länger als sonst. Prüf kurz dein Internet.'); }, 20000);
 })();
 </script>
-<link rel="stylesheet" href="css/app.css" onerror="inkleafBootFail()">
+<link rel="stylesheet" href="css/app.css">
 </head>
 <body>
 <div id="app"><div class="boot"><img src="icons/icon-192.png" alt=""><p>Inkleaf wird geladen …</p></div></div>
 <noscript><p style="padding:2rem">Inkleaf braucht JavaScript.</p></noscript>
-<script type="module" src="js/main.js" onerror="inkleafBootFail()"></script>
+<script type="module" src="js/main.js"></script>
 </body>
 </html>

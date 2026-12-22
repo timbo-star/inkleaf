@@ -32,6 +32,7 @@ const P = {
   sun: '<circle cx="12" cy="12" r="4"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   chat: '<path d="M4 5h16v11.5h-8.5L7 20.5v-4H4z"/><path d="M8 9.2h8M8 12.4h5"/>',
+  lock: '<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 018 0v2.5"/>',
   info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.8v.4"/>',
   restore: '<path d="M4 12a8 8 0 102.3-5.6"/><path d="M4 4v4.5h4.5"/>',
   tape: '<path d="M3.5 9.5l15-5 2 6-15 5z"/><path d="M7 8.3l2 6M11 7l2 6M15 5.7l2 6" opacity=".55"/>',

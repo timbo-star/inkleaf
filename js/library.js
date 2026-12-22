@@ -62,6 +62,7 @@ export class Library {
           <button class="side-link" data-a="backup">${icon('download')}Alles sichern</button>
           <button class="side-link" data-a="help">${icon('info')}So funktioniert’s</button>
           <a class="side-link" data-feedback href="${FEEDBACK}" target="_blank" rel="noopener">${icon('chat')}Feedback geben</a>
+          <button class="side-link" data-a="privacy">${icon('lock')}Datenschutz</button>
           <p class="storage muted"></p>
         </div>
       </aside>
@@ -83,7 +84,7 @@ export class Library {
           </select></div>
         <div class="grid" role="list"></div>
         <div class="results" hidden></div>
-        <p class="feedback-foot muted">Klappt etwas nicht oder fehlt dir was? <a data-feedback href="${FEEDBACK}" target="_blank" rel="noopener">Feedback geben</a></p>
+        <p class="feedback-foot muted">Klappt etwas nicht oder fehlt dir was? <a data-feedback href="${FEEDBACK}" target="_blank" rel="noopener">Feedback geben</a><br><button data-a="privacy">Datenschutz</button></p>
       </main>
     </section>`);
     this.root.append(this.el);
@@ -288,6 +289,7 @@ export class Library {
       case 'folder-menu': this.folderMenu(b); break;
       case 'backup': this.backup(); break;
       case 'help': help(); break;
+      case 'privacy': privacy(); break;
       case 'empty-trash': this.emptyTrash(); break;
       case 'new-deck': newDeckDialog(lib.folders.some(f => f.id === this.section) ? this.section : null).then(d => d && editDeck(d)); break;
       case 'backup-later': localStorage.setItem('inkleaf.sicherung-spaeter', String(Date.now() + 3 * 864e5)); this.backupHint(); break;
@@ -431,6 +433,35 @@ export class Library {
   }
 
   destroy() { this.off(); }
+}
+
+export function privacy() {
+  dialog({
+    title: 'Datenschutz',
+    cancel: null,
+    ok: 'Alles klar',
+    extra: `<div class="help">
+      <p><b>Kurz gesagt: Deine Hefte bleiben auf deinem Gerät.</b> Inkleaf schickt sie nirgendwohin, und niemand außer dir kann sie über Inkleaf sehen.</p>
+      <h3>Was auf deinem Gerät liegt</h3>
+      <ul>
+        <li>Hefte, PDFs, Bilder, Lernkarten und deine Einstellungen. Sie werden im Speicher dieses Browsers abgelegt.</li>
+        <li>Es gibt kein Konto, keine Cookies, keine Werbung und kein Tracking.</li>
+        <li>Teilst du ein Heft oder eine PDF, geht sie nur dorthin, wohin du sie schickst.</li>
+      </ul>
+      <h3>Wer trotzdem etwas mitbekommt</h3>
+      <ul>
+        <li><b>GitHub</b> stellt diese Seite bereit. Beim Laden sieht GitHub technische Daten wie deine IP-Adresse, aber nicht deine Hefte. <a href="https://docs.github.com/de/site-policy/privacy-policies/github-general-privacy-statement" target="_blank" rel="noopener noreferrer">Datenschutz bei GitHub</a></li>
+        <li><b>Google</b> ist nur dabei, wenn du auf „Feedback geben“ tippst. Dann öffnet sich ein Google-Formular, und Google verarbeitet deine Antworten und technische Daten. Feedback ist freiwillig. Schreib bitte nichts Privates hinein. <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Datenschutz bei Google</a></li>
+      </ul>
+      <h3>Darauf solltest du achten</h3>
+      <ul>
+        <li>Inkleaf hat kein eigenes Passwort. Sperr dein Gerät mit einem Code.</li>
+        <li>Sicherungsdateien sind nicht verschlüsselt. Wer so eine Datei hat, kann die Hefte darin lesen.</li>
+      </ul>
+      <h3>Alles löschen</h3>
+      <p>Hefte löschst du in Inkleaf und leerst dann den Papierkorb. Willst du wirklich alles entfernen, lösch in den Einstellungen deines Browsers die Daten dieser Website. Das lässt sich nicht rückgängig machen.</p>
+    </div>`,
+  });
 }
 
 export function help() {
