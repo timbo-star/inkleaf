@@ -8,6 +8,34 @@ import { usage } from './db.js';
 import { decks } from './cards.js';
 import { deckGrid, newDeckDialog, deckMenu, editDeck, study } from './cardsview.js';
 
+// Link zur App ohne Zusätze, die Instagram und andere anhängen.
+const appLink = () => location.origin + location.pathname;
+
+function whereAmI() {
+  const ua = navigator.userAgent;
+  const app = /Barcelona/i.test(ua) ? 'Threads' : /Instagram/i.test(ua) ? 'Instagram' : /FBAN|FBAV|FB_IAB/i.test(ua) ? 'Facebook' : /TikTok|musical_ly|BytedanceWebview/i.test(ua) ? 'TikTok' : /Snapchat/i.test(ua) ? 'Snapchat' : '';
+  const android = /Android/i.test(ua);
+  return {
+    inApp: app, android,
+    ios: /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1),
+    phone: /iPhone|iPod/.test(ua) || (android && /Mobile/i.test(ua) && Math.min(screen.width, screen.height) < 600),
+    standalone: matchMedia('(display-mode: standalone)').matches || !!navigator.standalone,
+  };
+}
+
+async function copyLink(btn) {
+  const url = appLink();
+  let ok = false;
+  try { await navigator.clipboard.writeText(url); ok = true; } catch { /* manche App-Browser erlauben das nicht */ }
+  if (ok) { toast('Link kopiert. Schick ihn dir oder füge ihn in Safari oder Chrome ein.'); return; }
+  // Dann den Link zum Markieren anzeigen
+  const inp = h(`<input class="link-field" readonly aria-label="Link zu Inkleaf" value="${esc(url)}">`);
+  btn.replaceWith(inp);
+  inp.focus();
+  inp.setSelectionRange(0, url.length);
+  toast('Link gedrückt halten und „Kopieren“ wählen.');
+}
+
 export class Library {
   constructor(root, { open }) {
     this.root = root;
@@ -88,13 +116,32 @@ export class Library {
     $('.storage', this.el).textContent = `${mb(u.usage)} MB von ${(u.quota / 1073741824).toFixed(0)} GB belegt · alles nur auf diesem Gerät`;
   }
 
+  // Hinweis oben in der Bibliothek, je nachdem, wo Inkleaf gerade läuft:
+  // im Browser einer anderen App (Instagram usw.), auf dem Handy oder auf dem Tablet.
   installHint() {
-    const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-    const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    if (standalone || !ios || localStorage.getItem('inkleaf.hinweis-weg')) return;
     const el = $('.install-hint', this.el);
+    const w = whereAmI();
+    if (w.standalone) return;
+    const row = `<div class="row" style="margin-top:10px"><button class="btn primary small" data-a="copy-link">Link kopieren</button>${navigator.share ? '<button class="btn ghost small" data-a="share-link">Link teilen</button>' : ''}</div>`;
+    let ic = 'share', text;
+    if (w.inApp) {
+      if (sessionStorage.getItem('inkleaf.hinweis-zu')) return;
+      ic = 'info';
+      text = `<strong>Du bist im Browser von ${w.inApp}.</strong> Hefte, die du hier anlegst, findest du später in Safari oder Chrome nicht wieder. `
+        + (w.phone ? 'Inkleaf ist für iPad und Tablet gemacht: Kopier den Link und öffne ihn dort in Safari oder Chrome.' : `Kopier den Link und öffne ihn in ${w.ios ? 'Safari' : 'Chrome'}. Dort kannst du Inkleaf auch wie eine App installieren.`) + row;
+    } else if (w.phone) {
+      if (sessionStorage.getItem('inkleaf.hinweis-zu')) return;
+      ic = 'info';
+      text = `<strong>Inkleaf ist für iPad und Tablet gemacht.</strong> Hier am Handy kannst du dich umschauen. Zum Schreiben schick dir den Link auf dein Tablet.${row}`;
+    } else {
+      if (localStorage.getItem('inkleaf.hinweis-weg')) return;
+      if (w.ios) text = `<strong>Inkleaf wie eine App benutzen:</strong> In Safari oben auf ${icon('share', 'inline')} „Teilen“ tippen, dann „Zum Home-Bildschirm“. So bleiben deine Hefte sicher gespeichert und Inkleaf läuft auch ohne Internet.`;
+      else if (w.android) text = '<strong>Inkleaf wie eine App benutzen:</strong> In Chrome oben rechts auf ⋮ tippen, dann „Zum Startbildschirm hinzufügen“ oder „App installieren“.';
+      else return;
+    }
     el.hidden = false;
-    el.innerHTML = `${icon('share')}<div><strong>Inkleaf wie eine App benutzen:</strong> In Safari oben auf ${icon('share', 'inline')} „Teilen“ tippen, dann „Zum Home-Bildschirm“. So bleiben deine Hefte sicher gespeichert und Inkleaf läuft auch ohne Internet.</div><button class="icon-btn" data-a="hint-x" aria-label="Hinweis schließen">${icon('close')}</button>`;
+    el.dataset.temp = w.inApp || w.phone ? '1' : '';
+    el.innerHTML = `${icon(ic)}<div>${text}</div><button class="icon-btn" data-a="hint-x" aria-label="Hinweis schließen">${icon('close')}</button>`;
   }
 
   // ---------- Anzeige ----------
@@ -236,7 +283,14 @@ export class Library {
       case 'empty-trash': this.emptyTrash(); break;
       case 'new-deck': newDeckDialog(lib.folders.some(f => f.id === this.section) ? this.section : null).then(d => d && editDeck(d)); break;
       case 'backup-later': localStorage.setItem('inkleaf.sicherung-spaeter', String(Date.now() + 3 * 864e5)); this.backupHint(); break;
-      case 'hint-x': localStorage.setItem('inkleaf.hinweis-weg', '1'); $('.install-hint', this.el).hidden = true; break;
+      case 'hint-x': {
+        const el = $('.install-hint', this.el);
+        if (el.dataset.temp) sessionStorage.setItem('inkleaf.hinweis-zu', '1'); else localStorage.setItem('inkleaf.hinweis-weg', '1');
+        el.hidden = true;
+        break;
+      }
+      case 'copy-link': copyLink(b); break;
+      case 'share-link': navigator.share({ title: 'Inkleaf', url: appLink() }).catch(() => {}); break;
     }
   }
 

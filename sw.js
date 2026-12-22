@@ -1,6 +1,6 @@
 // Offline-Modus: alle Dateien der App liegen nach dem ersten Besuch auf dem Gerät.
 // Nach jeder Änderung an der App ./neue-version.sh ausführen, damit Geräte die neue Fassung laden.
-const VERSION = 'inkleaf-303f7ed5ca';
+const VERSION = 'inkleaf-ac224edced';
 const CORE = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/main.js', 'js/db.js', 'js/model.js', 'js/render.js', 'js/pdfdocs.js', 'js/pdfexport.js',
@@ -11,12 +11,14 @@ const CORE = [
 
 self.addEventListener('install', e => {
   // Bei wackeligem Netz nicht gleich aufgeben: erst alles auf einmal, sonst Datei für Datei mit zweitem Versuch.
+  // „reload“ holt jede Datei frisch vom Server. Sonst könnten alte Dateien aus dem Browser-Zwischenspeicher in die neue Fassung geraten.
+  const fresh = url => new Request(url, { cache: 'reload' });
   e.waitUntil(caches.open(VERSION).then(async c => {
-    try { await c.addAll(CORE); }
+    try { await c.addAll(CORE.map(fresh)); }
     catch {
       for (const url of CORE) {
         if (await c.match(url)) continue;
-        try { await c.add(url); } catch { await new Promise(r => setTimeout(r, 1500)); await c.add(url); }
+        try { await c.add(fresh(url)); } catch { await new Promise(r => setTimeout(r, 1500)); await c.add(fresh(url)); }
       }
     }
   }).then(() => self.skipWaiting()));

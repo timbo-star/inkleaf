@@ -17,7 +17,7 @@ Alles wird nur auf dem Gerät gespeichert, es gibt kein Konto und keinen Server.
 - **Text:** Textfelder in vier Größen und allen Farben. Auf dem iPad kann man mit dem Pencil hineinschreiben, iPadOS macht daraus Text (Scribble).
 - **PDF:** Arbeitsblätter importieren und darauf schreiben, PDF-Seiten in ein Heft einfügen, Bilder einfügen. „Als PDF teilen“ öffnet auf dem iPad das Teilen-Menü (AirDrop, Mail, Dateien).
 - **Austausch mit dem Mac:** „Als Inkleaf-Datei sichern“ erzeugt eine `.inkleaf`-Datei. Darin steht das Heft im gleichen JSON-Aufbau wie `heft.json` der Mac-App, dazu die PDFs. „Alles sichern“ macht eine Sicherung der ganzen Bibliothek. „Datei öffnen“ liest beides wieder ein, außerdem eine `heft.json` direkt vom Mac und ältere `.blattwerk`-Dateien.
-- **Offline und Home-Bildschirm:** Nach dem ersten Öffnen läuft alles ohne Internet. Über „Teilen → Zum Home-Bildschirm“ bekommt man ein eigenes Symbol und Vollbild.
+- **Offline und Home-Bildschirm:** Nach dem ersten Öffnen läuft alles ohne Internet. Über „Teilen → Zum Home-Bildschirm“ bekommt man ein eigenes Symbol und Vollbild. Im Browser von Instagram und ähnlichen Apps sowie am Handy zeigt Inkleaf stattdessen einen Hinweis mit „Link kopieren“, weil Hefte dort nicht in Safari oder Chrome landen.
 
 ## Weitergeben: so bekommt dein Freund einen Link
 
