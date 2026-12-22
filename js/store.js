@@ -4,6 +4,7 @@ import { newNotebook, newPage, uuid, toMac, fromMac, folderToMac, folderFromMac,
 import { readPDF, renderPDFPage, forgetDocs } from './pdfdocs.js';
 import { renderPage } from './render.js';
 import { decks } from './cards.js';
+import { own } from './stickers.js';
 
 export const lib = {
   notebooks: [],
@@ -183,7 +184,7 @@ export const lib = {
       for (const [name, blob] of Object.entries(await db.filesOf(nb.id))) files[name] = await blobToB64(blob);
       books.push({ notebook: toMac(nb), files });
     }
-    const json = JSON.stringify({ format: 'inkleaf-bibliothek', version: 1, app: 'Inkleaf Web', folders: this.folders.map(folderToMac), notebooks: books, decks: await decks.exportData() });
+    const json = JSON.stringify({ format: 'inkleaf-bibliothek', version: 1, app: 'Inkleaf Web', folders: this.folders.map(folderToMac), notebooks: books, decks: await decks.exportData(), stickers: await own.exportData() });
     const d = new Date();
     return new File([json], `Inkleaf-Sicherung-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.inkleaf`, { type: 'application/json' });
   },
@@ -195,6 +196,7 @@ export const lib = {
       await this.saveFolders();
       entries = data.notebooks || [];
       if (data.decks?.length) await decks.importData(data.decks);
+      if (data.stickers?.length) await own.importData(data.stickers);
     } else if (/^(inkleaf|blattwerk)-heft$/.test(data.format)) entries = [{ notebook: data.notebook, files: data.files }];
     else if (data.pages && data.title !== undefined) entries = [{ notebook: data, files: {} }]; // heft.json direkt vom Mac
     else throw new Error('Das ist keine Inkleaf-Datei.');

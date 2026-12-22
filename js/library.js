@@ -3,7 +3,8 @@ import { lib } from './store.js';
 import { COVERS, PAPERS, css, rgbaToHex, searchText } from './model.js';
 import { exportPDF } from './pdfexport.js';
 import { icon, esc, h, $, $$, toast, dialog, confirmDialog, menu, pickFiles, shareFile, busy } from './ui.js';
-import { paperChip } from './editor.js';
+import { settings, paperChip, formatChip, slideItems } from './editor.js';
+import { FORMATS, DESIGNS } from './papers.js';
 import { usage } from './db.js';
 import { decks } from './cards.js';
 import { deckGrid, newDeckDialog, deckMenu, editDeck, study } from './cardsview.js';
@@ -310,15 +311,26 @@ export class Library {
       title: 'Neues Heft',
       fields: [
         { id: 'title', label: 'Name', value: '', placeholder: 'z. B. Mathe – Funktionen' },
+        { id: 'format', label: 'Format', type: 'choice', value: 'hoch', options: FORMATS.map(f => ({ value: f.id, html: formatChip(f) })) },
+        { id: 'design', label: 'Folien-Design', type: 'choice', value: 'folie-hell', options: DESIGNS.map(p => ({ value: p.id, html: paperChip(p) })) },
         { id: 'paper', label: 'Papier', type: 'choice', value: localStorage.getItem('inkleaf.papier') || 'liniert', options: PAPERS.map(p => ({ value: p.id, html: paperChip(p) })) },
         { id: 'cover', label: 'Einband', type: 'choice', value: rgbaToHex(COVERS[lib.notebooks.length % COVERS.length]), options: COVERS.map(c => ({ value: rgbaToHex(c), html: `<i class="dot big" style="--c:${css(c)}"></i>` })) },
         { id: 'folder', label: 'Fach', type: 'select', value: folder, options: [{ value: '', label: 'Kein Fach' }, ...lib.folders.map(f => ({ value: f.id, label: f.name }))] },
       ],
       ok: 'Anlegen',
+      // Bei Folien gibt es Designs statt Papier
+      onOpen: el => {
+        const box = id => $(`[data-field="${id}"]`, el);
+        const sync = () => { const f = box('format').dataset.value === 'folie'; box('design').closest('.field').hidden = !f; box('paper').closest('.field').hidden = f; };
+        box('format').addEventListener('click', sync);
+        sync();
+      },
     });
     if (!r) return;
-    localStorage.setItem('inkleaf.papier', r.paper);
-    const nb = await lib.create({ title: r.title.trim() || 'Neues Heft', paper: r.paper, cover: COVERS.find(c => rgbaToHex(c) === r.cover) || COVERS[0], folder: r.folder || null });
+    const f = FORMATS.find(x => x.id === r.format) || FORMATS[0], slides = f.id === 'folie';
+    if (!slides) localStorage.setItem('inkleaf.papier', r.paper);
+    const nb = await lib.create({ title: r.title.trim() || (slides ? 'Neue Präsentation' : 'Neues Heft'), size: { w: f.w, h: f.h }, paper: slides ? r.design : r.paper, cover: COVERS.find(c => rgbaToHex(c) === r.cover) || COVERS[0], folder: r.folder || null });
+    if (slides) { await lib.update(nb, n => { n.pages[0].items = slideItems('titel', n.pages[0]); }); settings.tool = 'text'; }
     this.open(nb, 0);
   }
 
@@ -477,18 +489,28 @@ export function help() {
         <li>Strich am Ende <b>kurz halten</b>: Linie, Kreis, Dreieck oder Rechteck werden gerade. Linien rasten waagerecht, senkrecht und bei 45° ein.</li>
         <li>Der <b>Textmarker</b> liegt immer unter der Schrift und bleibt beim Halten gerade.</li>
         <li><b>Radierer</b>: „Ganze Striche“ entfernt einen Strich auf einmal, „Genau“ radiert nur die Stelle. „Nur Textmarker“ lässt die Schrift stehen.</li>
-        <li><b>Lasso</b>: Umkreisen, dann verschieben, an der Ecke größer ziehen, umfärben, kopieren, löschen oder <b>als Lernkarte</b> speichern.</li>
+        <li><b>Lasso</b>: Umkreisen, dann verschieben, an der Ecke größer ziehen, umfärben, kopieren, löschen, <b>als Lernkarte</b> oder mit dem Stern <b>als eigene Vorlage</b> speichern.</li>
         <li><b>Zwei Finger kurz tippen</b> = Rückgängig, <b>drei Finger</b> = Wiederholen.</li>
         <li><b>Abdeckband</b> ${icon('tape', 'inline')}: Über Vokabeln oder Formeln ziehen, um sie abzudecken. Antippen deckt auf und wieder zu, so lernst du direkt im Heft.</li>
-        <li><b>Text</b>: Mit dem Text-Werkzeug auf die Seite tippen. Mit dem Pencil kannst du ins Textfeld schreiben, das iPad macht daraus Text.</li>
+        <li><b>Text</b>: Mit dem Text-Werkzeug auf die Seite tippen. Mit dem Pencil kannst du ins Textfeld schreiben, das iPad macht daraus Text. Oben gibt es Fett, Kursiv, Überschriften, Listen und Ausrichtung. „- “ oder „1. “ am Zeilenanfang wird von selbst zur Liste.</li>
+        <li><b>Stifte</b>: Füller, Kuli, Pinsel und Schönschrift. Das <b>Lineal</b> ${icon('ruler', 'inline')} schiebst du mit dem Finger und drehst es am runden Griff. Striche an der Kante werden gerade.</li>
       </ul>
       <h3>Hefte</h3>
       <ul>
         <li>Arbeitsblätter als PDF importieren und direkt darauf schreiben. Fertig? „Als PDF teilen“ schickt es per AirDrop, Mail oder in die Dateien-App.</li>
         <li>Seitenübersicht ${icon('pages', 'inline')}: Seiten springen, duplizieren, Lesezeichen setzen. Ein Vorschaubild kurz halten und ziehen, um Seiten umzusortieren.</li>
-        <li>Unter ⋯ im Heft: Tabelle einfügen, Bild oder Foto einfügen, zu einer Seite springen.</li>
+        <li>Unter ${icon('insert', 'inline')} im Heft: Bild, Sticker, eigene Vorlagen, Tabelle, PDF-Seiten oder eine neue Folie einfügen.</li>
+        <li>Unter ⋯: Papier und Format ändern (auch Querformat, Noten, Vokabeln, Wochenplan), Notizen schreiben und den getippten Text als Word-Datei teilen.</li>
+        <li>In der Seitenübersicht zeigt „Inhalt“ alle Überschriften als Inhaltsverzeichnis.</li>
         <li>Gelöschte Hefte liegen erst im Papierkorb.</li>
         <li>Die Suche findet Titel, getippten Text und Text in PDFs und springt direkt zur Seite.</li>
+      </ul>
+      <h3>Präsentieren</h3>
+      <ul>
+        <li>Neues Heft mit dem Format „Folie 16:9“ anlegen oder in jedem Heft über ${icon('insert', 'inline')} „Neue Folie“ wählen.</li>
+        <li>⋯ „Präsentieren“ startet das Vollbild. Tippen oder nach links wischen blättert weiter, ganz links tippen geht zurück.</li>
+        <li>Der <b>Apple Pencil ist der Laserpointer</b>. Abdeckband auf einer Folie deckst du beim Vorführen durch Antippen auf.</li>
+        <li>Spiegelst du das iPad auf einen Fernseher, sehen alle auch deine eingeblendeten Notizen.</li>
       </ul>
       <h3>Lernkarten</h3>
       <ul>

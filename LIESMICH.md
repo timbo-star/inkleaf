@@ -16,7 +16,13 @@ Alles wird nur auf dem Gerät gespeichert, es gibt kein Konto und keinen Server.
 - **Sicherheit:** Inkleaf erinnert nach einer Woche an „Alles sichern“. Klappt das Speichern einmal nicht (z. B. Speicher voll), versucht Inkleaf es weiter und sagt Bescheid. Bricht die Verbindung zum Speicher ab, verbindet sich Inkleaf selbst neu. Fehlt beim Start wegen schlechtem Netz eine Datei, lädt Inkleaf bis zu dreimal selbst neu und zeigt danach „Nochmal versuchen“.
 - **Feedback:** „Feedback geben“ in der Bibliothek öffnet ein Google-Formular (Adresse: `FEEDBACK` in `js/library.js`).
 - **Datenschutz:** Hefte bleiben auf dem Gerät, keine Cookies, kein Tracking. „Datenschutz“ in der Bibliothek erklärt das (`privacy()` in `js/library.js`). Eine Sperre in `index.html` (Content-Security-Policy) verbietet der App Verbindungen zu fremden Servern. Nach Änderungen am Startskript in `index.html` muss `./neue-version.sh` laufen, sonst blockiert die Sperre das Skript.
-- **Text:** Textfelder in vier Größen und allen Farben. Auf dem iPad kann man mit dem Pencil hineinschreiben, iPadOS macht daraus Text (Scribble).
+- **Text wie in Word:** Fett, kursiv, unterstrichen, durchgestrichen, Titel und Überschriften, Aufzählungen und Nummerierungen, links/mittig/rechts, freie Schriftgröße, Farbe für einzelne Wörter. „- “ und „1. “ am Zeilenanfang werden zur Liste. Auf dem iPad kann man mit dem Pencil hineinschreiben, iPadOS macht daraus Text (Scribble).
+- **Präsentieren:** Folien im Format 16:9 mit fünf Designs und fünf Vorlagen (Titel, Titel und Inhalt, zwei Spalten …). „Präsentieren“ im Menü ⋯ zeigt das Heft im Vollbild: Tippen, Wischen, Tasten oder Klicker blättern, der Pencil ist Laserpointer, Abdeckband lässt sich aufdecken, dazu Notizen, Uhr und schwarzer Bildschirm.
+- **Stifte und Lineal:** Füller (Druck), Kuli (gleichmäßig), Pinsel (starker Druck), Schönschrift (Breite je nach Richtung). Lineal zum Verschieben und Drehen, rastet alle 15° ein.
+- **Sticker und Vorlagen:** 18 Sticker, dazu eigene Vorlagen aus der Lasso-Auswahl. Eigene Vorlagen stecken auch in „Alles sichern“.
+- **Papier und Format:** Hochformat, Querformat oder Folie, für eine Seite oder alle. Zusätzlich Noten, Vokabeln, To-do, Wochenplan und Millimeterpapier.
+- **Inhaltsverzeichnis:** Überschriften und eigene Seitentitel, zum Antippen in der Seitenübersicht und als Gliederung im PDF.
+- **Word:** „Text als Word-Datei teilen“ schreibt getippten Text und Bilder in eine `.docx`. Handschrift gehört nicht dazu, dafür gibt es das PDF.
 - **PDF:** Arbeitsblätter importieren und darauf schreiben, PDF-Seiten in ein Heft einfügen, Bilder einfügen. „Als PDF teilen“ öffnet auf dem iPad das Teilen-Menü (AirDrop, Mail, Dateien).
 - **Austausch mit dem Mac:** „Als Inkleaf-Datei sichern“ erzeugt eine `.inkleaf`-Datei. Darin steht das Heft im gleichen JSON-Aufbau wie `heft.json` der Mac-App, dazu die PDFs. „Alles sichern“ macht eine Sicherung der ganzen Bibliothek. „Datei öffnen“ liest beides wieder ein, außerdem eine `heft.json` direkt vom Mac und ältere `.blattwerk`-Dateien.
 - **Offline und Home-Bildschirm:** Nach dem ersten Öffnen läuft alles ohne Internet. Über „Teilen → Zum Home-Bildschirm“ bekommt man ein eigenes Symbol und Vollbild. Im Browser von Instagram und ähnlichen Apps sowie am Handy zeigt Inkleaf stattdessen einen Hinweis mit „Link kopieren“, weil Hefte dort nicht in Safari oder Chrome landen.
@@ -54,6 +60,9 @@ Wenn sich Dateien der App ändern, vor dem Hochladen `./neue-version.sh` ausfüh
 - `js/editor.js`: Heft-Editor (Stift, Radierer, Lasso, Text, Zoom, Seiten)
 - `js/model.js`: Heft-Modell und Umwandlung ins Mac-Format (Swift `JSONEncoder`: Punkte als `[x,y]`, Rechtecke als `[[x,y],[b,h]]`, Datum als Sekunden seit 2001, Text als RTF)
 - `js/render.js`, `js/shapes.js`: Zeichnen, Papier, Formerkennung
+- `js/richtext.js`: formatierter Text (Aufbau siehe Dateianfang), `js/docx.js`: Word-Datei
+- `js/papers.js`: Papiere, Folien-Designs, Seitenformate und Folien-Vorlagen
+- `js/present.js`, `js/ruler.js`, `js/stickers.js`, `js/outline.js`: Präsentieren, Lineal, Sticker, Inhaltsverzeichnis
 - `js/pdfdocs.js`, `js/pdfexport.js`: PDF lesen (pdf.js) und PDF schreiben (eigener Schreiber, Striche und Text als Vektoren)
 - `js/store.js`, `js/db.js`: Speichern in IndexedDB, Import und Export
 - `js/cards.js`, `js/cardsview.js`: Lernkarten (Lernplan wie `Lernkarten.swift`) und ihre Ansichten
@@ -64,6 +73,9 @@ Wenn sich Dateien der App ändern, vor dem Hochladen `./neue-version.sh` ausfüh
 
 - Druckstärke wird gespeichert. Die Mac-App kennt dieses Feld aber noch nicht und zeigt solche Striche mit gleichmäßiger Breite an.
 - Die Mac-App Blattwerk kann `.inkleaf`-Dateien noch nicht öffnen. Dafür braucht sie eine Importfunktion, die `notebook` als `heft.json` und `files` als Dateien in den Heft-Ordner schreibt.
+- Neue Papiere und Folien-Designs kennt die Mac-App nicht. Sie stehen im Feld `webPaper`, am Mac erscheint die Seite blanko (weiße Schrift dunkler Folien ist dort schlecht zu sehen). Formatierter Text steht zusätzlich als RTF drin.
+- PowerPoint-Dateien (`.pptx`) lassen sich nicht öffnen. Umweg: in PowerPoint oder Keynote als PDF sichern und das PDF importieren.
+- Beim Präsentieren gibt es keine eigene Ansicht für den Vortragenden: Ein gespiegelter Bildschirm zeigt alles, auch die Notizen.
 - Im PDF-Export sind importierte Arbeitsblätter ein hochaufgelöstes Bild. Eigene Striche und getippter Text bleiben scharf.
 - Keine Handschrifterkennung für die Suche wie am Mac. Mit dem Pencil kann man aber in Textfelder schreiben.
 - Das Abdeckband steht im Heft-JSON in einem eigenen Feld `tapes` je Seite. Die Mac-App liest solche Hefte, zeigt das Band aber (noch) nicht.

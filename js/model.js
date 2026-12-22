@@ -2,6 +2,9 @@
 // Notebook → Page → Item (stroke | text | image). Koordinaten in Punkten, Ursprung oben links.
 // Für den Austausch wird genau das JSON erzeugt, das Swifts JSONEncoder für diese Typen schreibt.
 
+import { cleanRich, parasOf, HSIZE } from './richtext.js';
+import { BASE, MORE_PAPERS, DESIGNS } from './papers.js';
+
 export const A4 = { w: 595.28, h: 841.89 };
 
 export const PAPERS = [
@@ -10,6 +13,7 @@ export const PAPERS = [
   { id: 'kariert', name: 'Kariert' },
   { id: 'gepunktet', name: 'Gepunktet' },
   { id: 'cornell', name: 'Cornell-Notizen' },
+  ...MORE_PAPERS,
 ];
 
 const c = (r, g, b, a = 1) => ({ r, g, b, a });
@@ -22,6 +26,7 @@ export const COVERS = [c(0.20, 0.45, 0.85), c(0.86, 0.30, 0.30), c(0.16, 0.62, 0
 export const css = (col, alpha) => `rgba(${Math.round(col.r * 255)},${Math.round(col.g * 255)},${Math.round(col.b * 255)},${alpha ?? col.a})`;
 export const hexToRGBA = (h) => c(parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255);
 export const rgbaToHex = (col) => '#' + [col.r, col.g, col.b].map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
+export const isPale = col => 0.3 * col.r + 0.59 * col.g + 0.11 * col.b > 0.9;
 export const sameColor = (a, b) => a && b && Math.abs(a.r - b.r) + Math.abs(a.g - b.g) + Math.abs(a.b - b.b) < 0.02;
 
 export const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, ch => {
@@ -32,12 +37,12 @@ export function newPage(paper = 'liniert', size = A4) {
   return { id: uuid(), size: { w: size.w, h: size.h }, paper, pdf: null, items: [], bookmark: false };
 }
 
-export function newNotebook({ title, folder = null, cover = COVERS[0], paper = 'liniert', pages = 1 }) {
+export function newNotebook({ title, folder = null, cover = COVERS[0], paper = 'liniert', pages = 1, size = A4 }) {
   const now = Date.now();
   return {
     id: uuid(), title: title || 'Unbenannt', folder, tags: [], cover, favorite: false, trashed: false,
     created: now, modified: now,
-    pages: Array.from({ length: pages }, () => newPage(paper)),
+    pages: Array.from({ length: pages }, () => newPage(paper, size)),
   };
 }
 
@@ -106,7 +111,7 @@ function itemToMac(it) {
     return { id: it.id, content: { stroke: { _0: s } } };
   }
   if (it.type === 'text') {
-    return { id: it.id, content: { text: { _0: { frame: rect(it.frame), rtf: b64encodeText(toRTF(it.text, it.size, it.color)), plain: it.text } } } };
+    return { id: it.id, content: { text: { _0: { frame: rect(it.frame), rtf: b64encodeText(toRTF(it)), plain: it.text, ...(it.rich ? { rich: it.rich, webSize: it.size } : {}), ...(it.ph ? { ph: it.ph } : {}) } } } };
   }
   return { id: it.id, content: { image: { _0: { frame: rect(it.frame), file: it.file } } } };
 }
@@ -125,7 +130,12 @@ function itemFromMac(m) {
     const t = k.text._0;
     const fr = unrect(t.frame);
     const meta = rtfMeta(t.rtf);
-    return { id, type: 'text', frame: fr, text: t.plain || '', size: meta.size || 15, color: meta.color || INK[0] };
+    // „rich“ schreibt nur Inkleaf. Am Mac geänderte Felder haben es nicht mehr und kommen als normaler Text an.
+    const rich = cleanRich(t.rich);
+    const out = { id, type: 'text', frame: fr, text: t.plain || '', size: (rich && t.webSize) || meta.size || 15, color: meta.color || INK[0] };
+    if (rich && rich.map(p => p.r.map(x => x.t).join('')).join('\n') === out.text) out.rich = rich;
+    if (typeof t.ph === 'string' && t.ph) out.ph = t.ph.slice(0, 80);
+    return out;
   }
   if (k.image) {
     const t = k.image._0;
@@ -139,7 +149,11 @@ export function toMac(nb) {
     id: nb.id, title: nb.title, tags: nb.tags || [], cover: rgba(nb.cover), favorite: !!nb.favorite, trashed: !!nb.trashed,
     created: toSwiftDate(nb.created), modified: toSwiftDate(nb.modified),
     pages: nb.pages.map(p => {
-      const q = { id: p.id, size: [p.size.w, p.size.h], paper: p.paper, items: p.items.filter(i => i.type !== 'tape').map(itemToMac) };
+      const q = { id: p.id, size: [p.size.w, p.size.h], paper: BASE.includes(p.paper) ? p.paper : 'blanko', items: p.items.filter(i => i.type !== 'tape').map(itemToMac) };
+      // Neue Papiere und Folien-Designs kennt die Mac-App nicht: dort erscheint die Seite blanko.
+      if (!BASE.includes(p.paper)) q.webPaper = p.paper;
+      if (p.notes) q.notes = p.notes;
+      if (p.title) q.title = p.title;
       // Abdeckband kennt die Mac-App (noch) nicht: eigenes Feld, das sie beim Lesen einfach überspringt.
       const tapes = p.items.filter(i => i.type === 'tape');
       if (tapes.length) q.tapes = tapes.map(t => ({ id: t.id, frame: rect(t.frame), color: rgba(t.color) }));
@@ -156,7 +170,7 @@ export function toMac(nb) {
 }
 
 export function fromMac(m) {
-  const paperIds = PAPERS.map(p => p.id);
+  const paperIds = PAPERS.concat(DESIGNS).map(p => p.id);
   return {
     id: (m.id || uuid()).toUpperCase(), title: m.title || 'Unbenannt', folder: m.folder ? m.folder.toUpperCase() : null,
     tags: m.tags || [], cover: m.cover ? rgba(m.cover) : COVERS[0], favorite: !!m.favorite, trashed: !!m.trashed,
@@ -165,11 +179,12 @@ export function fromMac(m) {
     pages: (m.pages || []).map(p => ({
       id: (p.id || uuid()).toUpperCase(),
       size: Array.isArray(p.size) ? { w: p.size[0], h: p.size[1] } : { ...A4 },
-      paper: paperIds.includes(p.paper) ? p.paper : 'blanko',
+      paper: paperIds.includes(p.webPaper) ? p.webPaper : paperIds.includes(p.paper) ? p.paper : 'blanko',
       pdf: p.pdf ? { file: p.pdf.file, index: p.pdf.index } : null,
       items: [...(p.items || []).map(itemFromMac).filter(Boolean),
         ...(p.tapes || []).map(t => ({ id: (t.id || uuid()).toUpperCase(), type: 'tape', frame: unrect(t.frame), color: t.color ? rgba(t.color) : TAPES[0] }))],
       pdfText: p.pdfText, inkText: p.inkText, inkSig: p.inkSig, bookmark: !!p.bookmark,
+      ...(typeof p.notes === 'string' && p.notes ? { notes: p.notes } : {}), ...(typeof p.title === 'string' && p.title ? { title: p.title } : {}),
     })),
   };
 }
@@ -179,14 +194,13 @@ export const folderFromMac = f => ({ id: (f.id || uuid()).toUpperCase(), name: f
 
 // ---------- RTF für Textfelder (die Mac-App speichert Text als RTF) ----------
 
-export function toRTF(text, size = 15, color = INK[0]) {
+const rtfEsc = text => {
   let body = '';
   for (const ch of text) {
     const cp = ch.codePointAt(0);
     if (ch === '\\') body += '\\\\';
     else if (ch === '{') body += '\\{';
     else if (ch === '}') body += '\\}';
-    else if (ch === '\n') body += '\\\n';
     else if (ch === '\t') body += '\\tab ';
     else if (cp < 128) body += ch;
     else if (cp <= 0xffff) body += `\\u${cp > 32767 ? cp - 65536 : cp}?`;
@@ -195,8 +209,25 @@ export function toRTF(text, size = 15, color = INK[0]) {
       body += `\\u${hi - 65536}?\\u${lo - 65536}?`;
     }
   }
-  const r = Math.round(color.r * 255), g = Math.round(color.g * 255), b = Math.round(color.b * 255);
-  return `{\\rtf1\\ansi\\ansicpg1252\\deff0\n{\\fonttbl\\f0\\fswiss\\fcharset0 HelveticaNeue;}\n{\\colortbl;\\red255\\green255\\blue255;\\red${r}\\green${g}\\blue${b};}\n\\pard\\f0\\fs${Math.round(size * 2)} \\cf2 ${body}}`;
+  return body;
+};
+export function toRTF(it) {
+  const size = it.size || 15, color = it.color || INK[0];
+  const cols = [rgbaToHex(color)];
+  const colorNo = hex => { let i = cols.indexOf(hex); if (i < 0) { cols.push(hex); i = cols.length - 1; } return i + 2; };
+  let no = 0;
+  const body = parasOf(it).map(p => {
+    no = p.l === 'ol' ? no + 1 : 0;
+    const fs = Math.round(size * HSIZE[p.h || 0] * 2);
+    const mark = p.l === 'ul' ? '\\u8226?\\tab ' : p.l === 'ol' ? `${no}.\\tab ` : '';
+    const runs = p.r.map(x => {
+      const on = [(x.b || p.h) && '\\b', x.i && '\\i', x.u && '\\ul', x.s && '\\strike', x.c && `\\cf${colorNo(x.c)}`].filter(Boolean).join('');
+      return on ? `{${on} ${rtfEsc(x.t)}}` : rtfEsc(x.t);
+    }).join('');
+    return `\\pard${p.a === 'c' ? '\\qc' : p.a === 'r' ? '\\qr' : ''}\\f0\\fs${fs} \\cf2 ${mark}${runs}`;
+  }).join('\\par\n');
+  const table = cols.map(hx => { const k = hexToRGBA(hx); return `\\red${Math.round(k.r * 255)}\\green${Math.round(k.g * 255)}\\blue${Math.round(k.b * 255)};`; }).join('');
+  return `{\\rtf1\\ansi\\ansicpg1252\\deff0\n{\\fonttbl\\f0\\fswiss\\fcharset0 HelveticaNeue;}\n{\\colortbl;\\red255\\green255\\blue255;${table}}\n${body}}`;
 }
 
 function rtfMeta(b64) {
@@ -238,5 +269,5 @@ export const mimeOf = name => /\.pdf$/i.test(name) ? 'application/pdf' : /\.png$
 
 // Text eines Hefts für die Suche.
 export function searchText(nb) {
-  return nb.pages.map(p => [p.items.filter(i => i.type === 'text').map(i => i.text).join(' '), p.pdfText || '', p.inkText || ''].join(' '));
+  return nb.pages.map(p => [p.items.filter(i => i.type === 'text').map(i => i.text).join(' '), p.pdfText || '', p.inkText || '', p.title || '', p.notes || ''].join(' '));
 }

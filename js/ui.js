@@ -32,6 +32,17 @@ const P = {
   sun: '<circle cx="12" cy="12" r="4"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   chat: '<path d="M4 5h16v11.5h-8.5L7 20.5v-4H4z"/><path d="M8 9.2h8M8 12.4h5"/>',
+  insert: '<rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M12 8v8M8 12h8"/>',
+  slides: '<rect x="3" y="5" width="18" height="12" rx="1.5"/><path d="M12 17v3M8.5 20.5h7"/>',
+  play: '<rect x="3" y="4.5" width="18" height="12.5" rx="1.5"/><path d="M10.5 8.3l4 2.5-4 2.5z" fill="currentColor"/><path d="M8.5 20.5h7"/>',
+  ruler: '<path d="M3.5 15.5l12-12 5 5-12 12z"/><path d="M7 12l2 2M10 9l2.5 2.5M13 6l2 2"/>',
+  ul: '<path d="M9.5 6.5h10M9.5 12h10M9.5 17.5h10"/><path d="M5 6.5h.1M5 12h.1M5 17.5h.1" stroke-width="3"/>',
+  ol: '<path d="M10.5 6.5h9M10.5 12h9M10.5 17.5h9"/><path d="M4 5.5l1.5-1V9M4 14.8c.3-1.4 2.7-1.2 2.3.2-.2.8-1.6 1.8-2.3 2.7h2.5" stroke-width="1.4"/>',
+  alignL: '<path d="M4 6.5h16M4 12h10M4 17.5h13"/>',
+  alignC: '<path d="M4 6.5h16M7 12h10M5.5 17.5h13"/>',
+  alignR: '<path d="M4 6.5h16M10 12h10M7 17.5h13"/>',
+  laser: '<path d="M4.5 19.5l8-8" stroke-width="3"/><circle cx="17" cy="7" r="1.5" fill="currentColor"/><path d="M17 2.5v1.5M21.5 7H20M20.2 3.8l-1 1M20.2 10.2l-1-1M13.8 3.8l1 1"/>',
+  moon: '<path d="M19.5 14.5A8 8 0 019.5 4.5a8 8 0 1010 10z"/>',
   lock: '<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 018 0v2.5"/>',
   info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.8v.4"/>',
   restore: '<path d="M4 12a8 8 0 102.3-5.6"/><path d="M4 4v4.5h4.5"/>',
@@ -58,6 +69,8 @@ let toastTimer;
 export function toast(text, ms = 2600) {
   let el = $('#toast');
   if (!el) { el = h('<div id="toast" role="status" aria-live="polite"></div>'); document.body.append(el); }
+  const host = document.fullscreenElement || document.body; // im Vollbild sieht man nur, was darin liegt
+  if (el.parentNode !== host) host.append(el);
   el.textContent = text;
   el.classList.add('show');
   clearTimeout(toastTimer);

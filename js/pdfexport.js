@@ -2,7 +2,10 @@
 // importierte PDF-Seiten werden als hochaufgelöstes Bild hinterlegt.
 import { db } from './db.js';
 import { renderPDFPage } from './pdfdocs.js';
-import { widthAt, wrapText, lineHeight, FONT, LINE, GRID, FIRST } from './render.js';
+import { widthAt, layoutText, drawTextBox, fontOf, LINE, GRID, FIRST } from './render.js';
+import { BASE, paperShapes, isDark } from './papers.js';
+import { hexToRGBA } from './model.js';
+import { outlineOf } from './outline.js';
 import { safeName } from './store.js';
 
 const enc = new TextEncoder();
@@ -79,11 +82,11 @@ function circle(x, y, r) {
   return `${n(x + r)} ${n(y)} m ${n(x + r)} ${n(y + k)} ${n(x + k)} ${n(y + r)} ${n(x)} ${n(y + r)} c ${n(x - k)} ${n(y + r)} ${n(x - r)} ${n(y + k)} ${n(x - r)} ${n(y)} c ${n(x - r)} ${n(y - k)} ${n(x - k)} ${n(y - r)} ${n(x)} ${n(y - r)} c ${n(x + k)} ${n(y - r)} ${n(x + r)} ${n(y - k)} ${n(x + r)} ${n(y)} c f\n`;
 }
 
-function strokeOps(s) {
+function strokeOps(s, dark = false) {
   const p = s.points;
   if (!p.length) return '';
   let o = 'q\n';
-  if (s.kind === 'marker') o += `/GSm gs ${rgb(s.color)} RG ${rgb(s.color)} rg 2 J 1 j\n`;
+  if (s.kind === 'marker') o += `/${dark ? 'GSn' : 'GSm'} gs ${rgb(s.color)} RG ${rgb(s.color)} rg 2 J 1 j\n`;
   else o += `${rgb(s.color)} RG ${rgb(s.color)} rg 1 J 1 j\n`;
   if (p.length === 1) o += circle(p[0][0], p[0][1], widthAt(s, 0) / 2);
   else if (!s.pressure || s.straight) o += `${n(s.width)} w\n` + pathOps(p, s.straight) + 'S\n';
@@ -98,7 +101,40 @@ function strokeOps(s) {
   return o + 'Q\n';
 }
 
+// Eine Textzeile. „Tz“ gleicht den kleinen Breitenunterschied zwischen Helvetica Neue (Bildschirm) und Helvetica (PDF) aus.
+function textOp(t, x, y, size, { b = false, i = false, w = 0 } = {}, col = '0 0 0') {
+  const code = winAnsi(t);
+  if (!code?.length) return '';
+  measure.font = fontOf(size, b, i).replace(/"Helvetica Neue", /, '');
+  const own = measure.measureText(t).width;
+  const tz = w && own ? Math.min(125, Math.max(80, w / own * 100)) : 100;
+  return `BT /F${1 + (b ? 1 : 0) + (i ? 2 : 0)} ${n(size)} Tf ${n(tz)} Tz ${col} rg 1 0 0 -1 ${n(x)} ${n(y)} Tm ${hex(code)} Tj ET\n`;
+}
+function textOps(it) {
+  const { x, y } = it.frame, base = rgb(it.color);
+  let o = '';
+  for (const ln of layoutText(it).lines) {
+    if (ln.mark) o += textOp(ln.mark.t, x + ln.mark.x, y + ln.y, ln.size, { b: ln.mark.b }, base);
+    for (const s of ln.segs) {
+      const col = s.c ? rgb(hexToRGBA(s.c)) : base;
+      o += textOp(s.t, x + s.x, y + ln.y, ln.size, s, col);
+      for (const [on, dy] of [[s.u, 0.1], [s.s, -0.3]]) if (on) o += `${col} rg ${n(x + s.x)} ${n(y + ln.y + ln.size * dy)} ${n(s.w)} ${n(ln.size * 0.06)} re f\n`;
+    }
+  }
+  return o;
+}
+
 function paperOps(paper, w, h) {
+  if (!BASE.includes(paper)) {
+    let s = 'q\n';
+    for (const q of paperShapes(paper, w, h)) {
+      const col = q.c.map(n).join(' ');
+      if (q.k === 'r') s += `${col} rg ${n(q.x)} ${n(q.y)} ${n(q.w)} ${n(q.h)} re f\n`;
+      else if (q.k === 'l') s += `${col} RG ${n(q.w)} w\n` + q.p.map(p => `${n(p[0])} ${n(p[1])} m ${n(p[2])} ${n(p[3])} l\n`).join('') + 'S\n';
+      else s += textOp(q.t, q.x, q.y, q.s, { b: q.b }, col);
+    }
+    return s + 'Q\n';
+  }
   let o = 'q\n';
   const line = (x0, y0, x1, y1) => `${n(x0)} ${n(y0)} m ${n(x1)} ${n(y1)} l\n`;
   if (paper === 'liniert' || paper === 'cornell') {
@@ -157,8 +193,9 @@ const measure = document.createElement('canvas').getContext('2d');
 export async function exportPDF(nb, progress = () => {}) {
   const W = new Writer();
   const catalog = W.reserve(), pagesId = W.reserve();
-  const font = W.add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+  const fonts = ['Helvetica', 'Helvetica-Bold', 'Helvetica-Oblique', 'Helvetica-BoldOblique'].map(f => W.add(`<< /Type /Font /Subtype /Type1 /BaseFont /${f} /Encoding /WinAnsiEncoding >>`));
   const gsm = W.add('<< /Type /ExtGState /BM /Multiply /CA 0.55 /ca 0.55 >>');
+  const gsn = W.add('<< /Type /ExtGState /BM /Normal /CA 0.55 /ca 0.55 >>');
   const kids = [];
   const imageCache = {};
 
@@ -199,45 +236,44 @@ export async function exportPDF(nb, progress = () => {}) {
       ops += `q ${n(f.w)} 0 0 ${n(-f.h)} ${n(f.x)} ${n(f.y + f.h)} cm /${name} Do Q\n`;
     }
 
-    for (const it of page.items) if (it.type === 'stroke' && it.kind === 'marker') ops += strokeOps(it);
+    for (const it of page.items) if (it.type === 'stroke' && it.kind === 'marker') ops += strokeOps(it, !page.pdf && isDark(page.paper));
     for (const it of page.items) if (it.type === 'stroke' && it.kind !== 'marker') ops += strokeOps(it);
 
     for (const it of page.items) {
       if (it.type !== 'text' || !it.text.trim()) continue;
-      measure.font = `${it.size}px ${FONT}`;
-      const lines = wrapText(measure, it.text, it.frame.w);
-      const coded = lines.map(winAnsi);
-      const lh = lineHeight(it.size);
-      if (coded.every(Boolean)) {
-        ops += `BT /F1 ${n(it.size)} Tf ${rgb(it.color)} rg\n`;
-        lines.forEach((ln, i) => {
-          if (ln) ops += `1 0 0 -1 ${n(it.frame.x)} ${n(it.frame.y + i * lh + it.size * 0.95)} Tm ${hex(coded[i])} Tj\n`;
-        });
-        ops += 'ET\n';
-      } else {
+      const lay = layoutText(it);
+      if (lay.lines.every(ln => ln.segs.every(g => winAnsi(g.t)))) ops += textOps(it);
+      else {
         // Zeichen außerhalb der Standardschrift (z. B. Formelzeichen, Emoji): als scharfes Bild einsetzen.
-        const S = 4, hh = Math.max(lh, lines.length * lh + 4);
+        const S = Math.min(4, Math.sqrt(8e6 / (it.frame.w * lay.height))), ww = it.frame.w + 4, hh = lay.height + 4;
         const cv = document.createElement('canvas');
-        cv.width = Math.ceil(it.frame.w * S) + 8; cv.height = Math.ceil(hh * S);
+        cv.width = Math.ceil(ww * S); cv.height = Math.ceil(hh * S);
         const c2 = cv.getContext('2d');
         c2.scale(S, S);
-        c2.font = `${it.size}px ${FONT}`;
-        c2.fillStyle = `rgb(${it.color.r * 255},${it.color.g * 255},${it.color.b * 255})`;
-        lines.forEach((ln, i) => c2.fillText(ln, 0, i * lh + it.size * 0.95));
+        drawTextBox(c2, { ...it, frame: { ...it.frame, x: 0, y: 0 } });
         const name = 'Im' + (k++);
         xo[name] = await rgbaXObject(W, cv);
-        const ww = cv.width / S;
-        ops += `q ${n(ww)} 0 0 ${n(-hh)} ${n(it.frame.x)} ${n(it.frame.y + hh)} cm /${name} Do Q\n`;
+        ops += `q ${n(cv.width / S)} 0 0 ${n(-cv.height / S)} ${n(it.frame.x)} ${n(it.frame.y + cv.height / S)} cm /${name} Do Q\n`;
+        cv.width = cv.height = 0;
       }
     }
 
     const z = await deflate(enc.encode(ops));
     const content = W.add(`<< ${z.filter ? '/Filter ' + z.filter : ''} >>`, z.bytes);
     const xobj = Object.keys(xo).length ? `/XObject << ${Object.entries(xo).map(([k2, v]) => `/${k2} ${v} 0 R`).join(' ')} >>` : '';
-    kids.push(W.add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${n(w)} ${n(h)}] /Contents ${content} 0 R /Resources << /Font << /F1 ${font} 0 R >> /ExtGState << /GSm ${gsm} 0 R >> ${xobj} >> >>`));
+    kids.push(W.add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${n(w)} ${n(h)}] /Contents ${content} 0 R /Resources << /Font << ${fonts.map((f, i) => `/F${i + 1} ${f} 0 R`).join(' ')} >> /ExtGState << /GSm ${gsm} 0 R /GSn ${gsn} 0 R >> ${xobj} >> >>`));
   }
 
-  W.set(catalog, `<< /Type /Catalog /Pages ${pagesId} 0 R >>`);
+  // Inhaltsverzeichnis: erscheint im PDF als anklickbare Gliederung
+  const toc = outlineOf(nb);
+  let outl = '';
+  if (toc.length) {
+    const root = W.reserve(), ids = toc.map(() => W.reserve());
+    toc.forEach((e, i) => W.set(ids[i], `<< /Title ${hex([0xfe, 0xff, ...utf16(e.title)])} /Parent ${root} 0 R /Dest [${kids[e.page]} 0 R /Fit]${i ? ` /Prev ${ids[i - 1]} 0 R` : ''}${i < ids.length - 1 ? ` /Next ${ids[i + 1]} 0 R` : ''} >>`));
+    W.set(root, `<< /Type /Outlines /First ${ids[0]} 0 R /Last ${ids[ids.length - 1]} 0 R /Count ${ids.length} >>`);
+    outl = ` /Outlines ${root} 0 R`;
+  }
+  W.set(catalog, `<< /Type /Catalog /Pages ${pagesId} 0 R${outl} >>`);
   W.set(pagesId, `<< /Type /Pages /Kids [${kids.map(k => k + ' 0 R').join(' ')}] /Count ${kids.length} >>`);
   W.info = W.add(`<< /Title ${hex([0xfe, 0xff, ...utf16(nb.title)])} /Creator (Inkleaf) /Producer (Inkleaf Web) >>`);
   const blob = W.build();

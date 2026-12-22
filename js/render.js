@@ -1,10 +1,15 @@
 // Zeichnet Papier, Striche und Text. Gleiche Maße und Farben wie der Mac-Renderer (Zeichnen.swift).
 import { css } from './model.js';
+import { parasOf, HSIZE, LIST } from './richtext.js';
+import { BASE, paperShapes, isDark } from './papers.js';
 
 export const LINE = 25.5, GRID = 14.17, FIRST = 90;
 export const FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
 
+const rgb3 = c => `rgb(${c.map(v => Math.round(v * 255)).join(',')})`;
+
 export function drawPaper(ctx, paper, w, h, boost = 1) {
+  if (!BASE.includes(paper)) { drawShapes(ctx, paperShapes(paper, w, h), boost); return; }
   ctx.save();
   ctx.lineWidth = 0.6 * boost;
   if (paper === 'liniert' || paper === 'cornell') {
@@ -41,17 +46,32 @@ export function drawPaper(ctx, paper, w, h, boost = 1) {
   ctx.restore();
 }
 
+function drawShapes(ctx, shapes, boost) {
+  ctx.save();
+  for (const s of shapes) {
+    ctx.fillStyle = ctx.strokeStyle = rgb3(s.c);
+    if (s.k === 'r') ctx.fillRect(s.x, s.y, s.w, s.h);
+    else if (s.k === 'l') {
+      ctx.lineWidth = s.w * boost;
+      ctx.beginPath();
+      for (const [a, b, c, d] of s.p) { ctx.moveTo(a, b); ctx.lineTo(c, d); }
+      ctx.stroke();
+    } else { ctx.font = fontOf(s.s, s.b); ctx.fillText(s.t, s.x, s.y); }
+  }
+  ctx.restore();
+}
+
 // Breite an Punkt i: mit Druck dicker/dünner, sonst gleichmäßig.
 export const widthAt = (s, i) => s.pressure ? s.width * (0.35 + 1.1 * s.pressure[i]) : s.width;
 
-export function drawStroke(ctx, s) {
+export function drawStroke(ctx, s, dark = false) {
   const p = s.points;
   if (!p.length) return;
   ctx.save();
   ctx.lineJoin = 'round';
   if (s.kind === 'marker') {
     ctx.lineCap = 'square';
-    ctx.globalCompositeOperation = 'multiply';
+    ctx.globalCompositeOperation = dark ? 'source-over' : 'multiply';
     ctx.strokeStyle = css(s.color, 0.55);
   } else {
     ctx.lineCap = 'round';
@@ -95,8 +115,8 @@ export function tracePath(ctx, p, straight) {
 }
 
 // Textmarker zuerst, damit die Schrift darüber liegt (wie am Mac).
-export function drawInk(ctx, items, area) {
-  for (const it of items) if (it.type === 'stroke' && it.kind === 'marker' && hits(it, area)) drawStroke(ctx, it);
+export function drawInk(ctx, items, area, dark = false) {
+  for (const it of items) if (it.type === 'stroke' && it.kind === 'marker' && hits(it, area)) drawStroke(ctx, it, dark);
   for (const it of items) if (it.type === 'stroke' && it.kind !== 'marker' && hits(it, area)) drawStroke(ctx, it);
 }
 
@@ -109,46 +129,94 @@ function hits(it, area) {
   return !(x1 + m < area.x || y1 + m < area.y || x0 - m > area.x + area.w || y0 - m > area.y + area.h);
 }
 
-// Zeilen eines Textfelds umbrechen (für Export und Vorschau).
-export function wrapText(ctx, text, maxW) {
-  const out = [];
-  for (const para of text.split('\n')) {
-    if (!para) { out.push(''); continue; }
-    let line = '';
-    for (const word of para.split(/(\s+)/)) {
-      const test = line + word;
-      if (ctx.measureText(test).width <= maxW || !line) {
-        if (ctx.measureText(test).width > maxW && !line) {
-          // sehr langes Wort: zeichenweise umbrechen
-          let part = '';
-          for (const ch of word) {
-            if (ctx.measureText(part + ch).width > maxW && part) { out.push(part); part = ''; }
-            part += ch;
-          }
-          line = part;
-        } else line = test;
-      } else { out.push(line.trimEnd()); line = word.trimStart(); }
-    }
-    out.push(line);
-  }
-  return out;
-}
-
 export const lineHeight = size => size * 1.25;
+export const fontOf = (size, b, i) => `${i ? 'italic ' : ''}${b ? '700 ' : ''}${size}px ${FONT}`;
+
+// Bricht ein Textfeld genauso um wie der Bildschirm. Ergebnis:
+// { height, lines: [{ y (Grundlinie), size, mark: { t, x } | null, segs: [{ t, x, w, b, i, u, s, c }] }] }, alles relativ zum Feld.
+const ruler = document.createElement('canvas').getContext('2d');
+export function layoutText(it) {
+  const W = it.frame.w, lines = [];
+  let y = 0, no = 0;
+  for (const p of parasOf(it)) {
+    const size = it.size * HSIZE[p.h || 0], lh = lineHeight(size);
+    no = p.l === 'ol' ? no + 1 : 0;
+    const pad = p.l ? LIST[p.l].pad * size : 0, room = Math.max(size, W - pad);
+    const runs = p.r.map(x => ({ ...x, b: !!(x.b || p.h) }));
+    const text = runs.map(x => x.t).join('');
+    const pieces = (s, e) => {
+      const out = [];
+      let at = 0;
+      for (const x of runs) {
+        const a = Math.max(s, at), b = Math.min(e, at + x.t.length);
+        if (b > a) out.push({ x, t: x.t.slice(a - at, b - at) });
+        at += x.t.length;
+      }
+      return out;
+    };
+    const width = (s, e) => pieces(s, e).reduce((n, q) => { ruler.font = fontOf(size, q.x.b, q.x.i); return n + ruler.measureText(q.t).width; }, 0);
+    // in Wörter zerlegen (auch nach einem Bindestrich darf umgebrochen werden)
+    const ranges = [];
+    let ls = 0, lw = 0;
+    for (const m of text.matchAll(/\s+|\S+?(?:-(?=\p{L})|(?=\s|$))/gu)) {
+      const s = m.index, e = s + m[0].length, w = width(s, e);
+      if (/^\s/.test(m[0])) { lw += w; continue; }
+      if (lw + w > room + 0.01 && s > ls) { ranges.push([ls, s]); ls = s; lw = 0; }
+      if (w > room) {
+        // sehr langes Wort: zeichenweise umbrechen
+        let k = s, kw = 0;
+        for (const ch of m[0]) {
+          const cw = width(k, k + ch.length);
+          if (kw + cw > room && k > ls) { ranges.push([ls, k]); ls = k; kw = 0; }
+          kw += cw; k += ch.length;
+        }
+        lw = kw;
+      } else lw += w;
+    }
+    ranges.push([ls, text.length]);
+    ranges.forEach(([s, e], n) => {
+      while (e > s && /\s/.test(text[e - 1])) e--;
+      const total = width(s, e);
+      let x = pad + (p.a === 'c' ? Math.max(0, (room - total) / 2) : p.a === 'r' ? Math.max(0, room - total) : 0);
+      const segs = pieces(s, e).map(q => {
+        ruler.font = fontOf(size, q.x.b, q.x.i);
+        const g = { t: q.t, x, w: ruler.measureText(q.t).width, b: q.x.b, i: !!q.x.i, u: !!q.x.u, s: !!q.x.s, c: q.x.c || null };
+        x += g.w;
+        return g;
+      });
+      let mark = null;
+      if (p.l && !n) {
+        const t = p.l === 'ul' ? '•' : no + '.';
+        ruler.font = fontOf(size, !!p.h);
+        mark = { t, x: Math.max(0, LIST[p.l].mark * size - ruler.measureText(t).width), b: !!p.h };
+      }
+      lines.push({ y: y + size * 0.95, size, mark, segs });
+      y += lh;
+    });
+  }
+  return { height: y, lines };
+}
 
 export function drawTextBox(ctx, t) {
   ctx.save();
-  ctx.font = `${t.size}px ${FONT}`;
-  ctx.fillStyle = css(t.color);
   ctx.textBaseline = 'alphabetic';
-  const lh = lineHeight(t.size);
-  wrapText(ctx, t.text, t.frame.w).forEach((ln, i) => ctx.fillText(ln, t.frame.x, t.frame.y + i * lh + t.size * 0.95));
+  const { x, y } = t.frame, base = css(t.color);
+  for (const ln of layoutText(t).lines) {
+    if (ln.mark) { ctx.font = fontOf(ln.size, ln.mark.b); ctx.fillStyle = base; ctx.fillText(ln.mark.t, x + ln.mark.x, y + ln.y); }
+    for (const s of ln.segs) {
+      ctx.font = fontOf(ln.size, s.b, s.i);
+      ctx.fillStyle = s.c || base;
+      ctx.fillText(s.t, x + s.x, y + ln.y);
+      if (s.u) ctx.fillRect(x + s.x, y + ln.y + ln.size * 0.1, s.w, ln.size * 0.06);
+      if (s.s) ctx.fillRect(x + s.x, y + ln.y - ln.size * 0.3, s.w, ln.size * 0.06);
+    }
+  }
   ctx.restore();
 }
 
 // Ganze Seite in ein Canvas zeichnen (Vorschaubilder, Export).
 // bg: fertig gezeichneter PDF-Hintergrund (Canvas/Bild) oder null.
-export function renderPage(ctx, page, scale, { bg = null, images = {}, text = true, boost = 1 } = {}) {
+export function renderPage(ctx, page, scale, { bg = null, images = {}, text = true, tapes = true, boost = 1 } = {}) {
   const { w, h } = page.size;
   ctx.save();
   ctx.scale(scale, scale);
@@ -157,9 +225,9 @@ export function renderPage(ctx, page, scale, { bg = null, images = {}, text = tr
   if (bg) ctx.drawImage(bg, 0, 0, w, h);
   else drawPaper(ctx, page.paper, w, h, boost);
   for (const it of page.items) if (it.type === 'image' && images[it.file]) ctx.drawImage(images[it.file], it.frame.x, it.frame.y, it.frame.w, it.frame.h);
-  drawInk(ctx, page.items);
+  drawInk(ctx, page.items, null, !bg && isDark(page.paper));
   if (text) for (const it of page.items) if (it.type === 'text') drawTextBox(ctx, it);
-  for (const it of page.items) if (it.type === 'tape') drawTape(ctx, it);
+  if (tapes) for (const it of page.items) if (it.type === 'tape') drawTape(ctx, it);
   ctx.restore();
 }
 
