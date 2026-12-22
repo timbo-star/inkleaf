@@ -4,6 +4,7 @@
 
 import { cleanRich, parasOf, HSIZE } from './richtext.js';
 import { BASE, MORE_PAPERS, DESIGNS } from './papers.js';
+import { cleanMap, mapText } from './mapcore.js';
 
 export const A4 = { w: 595.28, h: 841.89 };
 
@@ -113,7 +114,8 @@ function itemToMac(it) {
   if (it.type === 'text') {
     return { id: it.id, content: { text: { _0: { frame: rect(it.frame), rtf: b64encodeText(toRTF(it)), plain: it.text, ...(it.rich ? { rich: it.rich, webSize: it.size } : {}), ...(it.ph ? { ph: it.ph } : {}) } } } };
   }
-  return { id: it.id, content: { image: { _0: { frame: rect(it.frame), file: it.file } } } };
+  // Mindmap: für die Mac-App ein ganz normales Bild, die Themen stehen in einem Zusatzfeld.
+  return { id: it.id, content: { image: { _0: { frame: rect(it.frame), file: it.file, ...(it.map ? { map: it.map } : {}) } } } };
 }
 
 function itemFromMac(m) {
@@ -139,7 +141,8 @@ function itemFromMac(m) {
   }
   if (k.image) {
     const t = k.image._0;
-    return { id, type: 'image', frame: unrect(t.frame), file: t.file };
+    const map = t.map && cleanMap(t.map);
+    return { id, type: 'image', frame: unrect(t.frame), file: t.file, ...(map ? { map } : {}) };
   }
   return null;
 }
@@ -269,5 +272,5 @@ export const mimeOf = name => /\.pdf$/i.test(name) ? 'application/pdf' : /\.png$
 
 // Text eines Hefts für die Suche.
 export function searchText(nb) {
-  return nb.pages.map(p => [p.items.filter(i => i.type === 'text').map(i => i.text).join(' '), p.pdfText || '', p.inkText || '', p.title || '', p.notes || ''].join(' '));
+  return nb.pages.map(p => [p.items.map(i => i.type === 'text' ? i.text : i.map ? mapText(i.map) : '').filter(Boolean).join(' '), p.pdfText || '', p.inkText || '', p.title || '', p.notes || ''].join(' '));
 }

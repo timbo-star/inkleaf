@@ -48,6 +48,11 @@ const P = {
   restore: '<path d="M4 12a8 8 0 102.3-5.6"/><path d="M4 4v4.5h4.5"/>',
   tape: '<path d="M3.5 9.5l15-5 2 6-15 5z"/><path d="M7 8.3l2 6M11 7l2 6M15 5.7l2 6" opacity=".55"/>',
   table: '<rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 4.5v15M15 4.5v15"/>',
+  mindmap: '<rect x="8.5" y="9.5" width="7" height="5" rx="2"/><circle cx="4.5" cy="5.5" r="1.8"/><circle cx="4.5" cy="18.5" r="1.8"/><circle cx="19.5" cy="5.5" r="1.8"/><circle cx="19.5" cy="18.5" r="1.8"/><path d="M6 6.8l3 2.7M6 17.2l3-2.7M18 6.8l-3 2.7M18 17.2l-3-2.7"/>',
+  child: '<rect x="3" y="4" width="8" height="5.5" rx="1.5"/><path d="M7 9.5v6a2 2 0 002 2h2.5"/><path d="M17 14v7M13.5 17.5h7"/>',
+  sibling: '<rect x="4" y="4" width="16" height="5.5" rx="1.5"/><path d="M12 13v7M8.5 16.5h7"/>',
+  fold: '<rect x="3" y="8.5" width="9" height="7" rx="2"/><path d="M12 12h2.5"/><circle cx="18" cy="12" r="3.5"/><path d="M16.5 12h3"/>',
+  fit: '<path d="M4 9V4.5h4.5M20 9V4.5h-4.5M4 15v4.5h4.5M20 15v4.5h-4.5"/>',
   cards: '<rect x="3.5" y="6" width="13" height="13" rx="1.5"/><path d="M8 3.5h11a1.5 1.5 0 011.5 1.5v11"/>',
 };
 

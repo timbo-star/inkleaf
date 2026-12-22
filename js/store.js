@@ -145,10 +145,17 @@ export const lib = {
   },
 
   // ---------- PDF importieren ----------
-  async storeFile(nbId, blob, ext) {
-    const name = (ext === 'pdf' ? 'dokument-' : 'bild-') + uuid().slice(0, 8).toLowerCase() + '.' + ext;
+  async storeFile(nbId, blob, ext, kind = '') {
+    const name = (kind || (ext === 'pdf' ? 'dokument-' : 'bild-')) + uuid().slice(0, 8).toLowerCase() + '.' + ext;
     await db.put('files', nbId + '/' + name, blob);
     return name;
+  },
+  // Jede Änderung an einer Mindmap legt ein neues Bild ab (für „Rückgängig“). Beim Schließen die nicht mehr benutzten löschen.
+  async tidyMaps(nb) {
+    const used = new Set(nb.pages.flatMap(p => p.items.map(i => i.file).filter(Boolean)));
+    for (const k of await db.keys('files')) {
+      if (typeof k === 'string' && k.startsWith(nb.id + '/mindmap-') && !used.has(k.slice(nb.id.length + 1))) await db.del('files', k);
+    }
   },
   async pdfPages(nbId, blob) {
     const file = await this.storeFile(nbId, blob, 'pdf');
