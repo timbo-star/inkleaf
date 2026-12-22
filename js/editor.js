@@ -10,6 +10,7 @@ import { DESIGNS, FORMATS, LAYOUTS, formatOf, isDark, isDesign, layoutBoxes } fr
 import { outlineOf } from './outline.js';
 import { Ruler } from './ruler.js';
 import { layoutMap, mapPNG, mapFromNotebook, cleanMap } from './mapcore.js';
+import { layoutFormula, formulaPNG, cleanFormula } from './mathcore.js';
 import { STICKERS, stickerFile, svgOf, own } from './stickers.js';
 import { renderPDFPage, forgetDocs } from './pdfdocs.js';
 import { recognize, shapePoints, snapLine } from './shapes.js';
@@ -327,12 +328,20 @@ export class Editor {
       }
       Object.assign(el.style, { left: im.frame.x + 'px', top: im.frame.y + 'px', width: im.frame.w + 'px', height: im.frame.h + 'px' });
     }
-    // Mindmaps: kleiner Knopf zum Bearbeiten an der Ecke
-    const maps = imgs.filter(i => i.map), keepM = new Set(maps.map(i => i.id));
+    // Mindmaps und Formeln: kleiner Knopf zum Bearbeiten an der Ecke
+    const maps = imgs.filter(i => i.map || i.formula), keepM = new Set(maps.map(i => i.id));
     for (const el of $$('.map-edit', v.tapes)) if (!keepM.has(el.dataset.id)) el.remove();
     for (const im of maps) {
       let el = $(`.map-edit[data-id="${im.id}"]`, v.tapes);
-      if (!el) { el = h(`<button class="map-edit" data-a="map-edit" data-id="${im.id}" aria-label="Mindmap bearbeiten" title="Mindmap bearbeiten">${icon('mindmap')}</button>`); v.tapes.append(el); }
+      if (!el) {
+        const name = im.map ? 'Mindmap bearbeiten' : 'Formel bearbeiten';
+        el = h(`<button class="map-edit${im.map ? '' : ' small'}" data-a="map-edit" data-id="${im.id}" aria-label="${name}" title="${name}">${icon(im.map ? 'mindmap' : 'formula')}</button>`);
+        v.tapes.append(el);
+      }
+      // Formeln: rechts daneben, damit der Knopf keine Zeile darüber verdeckt.
+      const beside = !!im.formula && im.frame.x + im.frame.w + 6 + 28 / this.z < v.page.size.w;
+      el.classList.toggle('beside', beside);
+      if (beside) { el.classList.remove('in'); Object.assign(el.style, { left: im.frame.x + im.frame.w + 4 + 'px', top: im.frame.y + im.frame.h / 2 + 'px' }); continue; }
       // Über der Ecke, damit nichts verdeckt ist. Ganz oben auf der Seite ist dafür kein Platz.
       el.classList.toggle('in', im.frame.y < 42);
       Object.assign(el.style, { left: clamp(im.frame.x + im.frame.w, 40, v.page.size.w - 4) + 'px', top: clamp(im.frame.y, 4, v.page.size.h - 40) + 'px' });
@@ -633,7 +642,7 @@ export class Editor {
     if (tgt.closest('.tb-bar, .tb-grip, .tb-width')) return; // eigene Griffe
     this.mapTap = null; // ein zweiter Finger macht aus dem Antippen eine Geste
     const me = tgt.closest('.map-edit');
-    if (me) { this.mapTap = { id: e.pointerId, item: me.dataset.id, v: me.closest('.page')._view, x: e.clientX, y: e.clientY, t: now }; return; }
+    if (me && !this.passChip) { this.mapTap = { id: e.pointerId, item: me.dataset.id, v: me.closest('.page')._view, x: e.clientX, y: e.clientY, t: now }; return; }
     if (tgt.closest('.sel')) { this.startSelDrag(e); return; }
     // Tippen auf Abdeckband: aufdecken / zudecken. Der Stift schreibt auf aufgedecktem Band ganz normal.
     const tapeEl = tgt.closest('.tape');
@@ -656,7 +665,7 @@ export class Editor {
       // Finger tippt auf eine Mindmap: bearbeiten. Nicht beim Anhalten nach dem Scrollen oder mit aufliegender Hand.
       const mv = e.pointerType === 'touch' && e.isPrimary && now - (this.lastPen || 0) > 1500 && now - (this.scrollT || 0) > 250 && this.viewFor(e);
       const mi = mv && this.imageAt(mv, this.toPage(mv, e));
-      if (mi?.map) { this.mapTap = { id: e.pointerId, item: mi.id, v: mv, x: e.clientX, y: e.clientY, t: now }; return; }
+      if (mi?.map || mi?.formula) { this.mapTap = { id: e.pointerId, item: mi.id, v: mv, x: e.clientX, y: e.clientY, t: now }; return; }
       if (e.pointerType === 'touch' && !this.sawPen && !this.fingerHintShown && this.tool !== 'lasso') {
         this.fingerHintShown = true;
         setTimeout(() => { if (!this.sawPen) toast('Kein Stift? Tippe oben auf die Hand, dann zeichnet dein Finger.', 4200); }, 600);
@@ -736,6 +745,12 @@ export class Editor {
   }
 
   move(e) {
+    // Mit dem Stift über den kleinen Knopf an Mindmap oder Formel geschrieben: das ist ein Strich, kein Antippen.
+    const m = this.mapTap;
+    if (m && m.id === e.pointerId && e.pointerType === 'pen' && this.draws(e) && Math.hypot(e.clientX - m.x, e.clientY - m.y) >= 8) {
+      this.passChip = true;
+      try { this.down(e); } finally { this.passChip = false; }
+    }
     const a = this.active;
     if (this.tool === 'radierer' && !a && (e.pointerType === 'mouse' || e.pointerType === 'pen')) {
       const v = this.viewFor(e);
@@ -1065,11 +1080,11 @@ export class Editor {
     const z = this.z;
     const box = h(`<div class="sel" style="left:${b.x * z}px;top:${b.y * z}px;width:${b.w * z}px;height:${b.h * z}px"><span class="handle" aria-label="Größe ändern"></span></div>`);
     v.el.append(box);
-    const only = this.selItems(), map = only.length === 1 && only[0].map;
+    const only = this.selItems(), map = only.length === 1 && (only[0].map || only[0].formula);
     const cols = map ? [] : INK.concat(settings.custom).slice(0, 8);
     const bar = h(`<div class="selbar" style="left:${b.x * z + b.w * z / 2}px;top:${b.y * z}px">
       ${cols.map(c => `<button class="swatch sm" data-scol="${rgbaToHex(c)}" style="--c:${css(c)}" aria-label="Umfärben"></button>`).join('')}
-      ${map ? `<button class="txt" data-sa="map">${icon('mindmap')}<span>Bearbeiten</span></button>` : ''}
+      ${map ? `<button class="txt" data-sa="map">${icon(only[0].map ? 'mindmap' : 'formula')}<span>Bearbeiten</span></button>` : ''}
       <span class="sep"></span>
       <button data-sa="card" title="Als Lernkarte">${icon('cards')}</button>
       <button data-sa="tpl" title="Als Vorlage sichern" aria-label="Als Vorlage sichern">${icon('star')}</button>
@@ -1639,13 +1654,16 @@ export class Editor {
     });
     if (!r) return;
     const f = FORMATS.find(x => x.id === r.format);
+    const pages = r.all ? this.nb.pages : [page], turned = pages.filter(p => !p.pdf && isDark(p.paper) !== isDark(r.paper));
+    const flipped = await this.flipFormulas(turned.flatMap(p => p.items), isDark(r.paper));
+    if (this.closing) return;
     const list = [];
-    for (const p of r.all ? this.nb.pages : [page]) {
+    for (const p of pages) {
       if (p.pdf) continue;
       const size = f ? { w: f.w, h: f.h } : p.size;
       if (p.paper === r.paper && size.w === p.size.w && size.h === p.size.h) continue;
       let items = p.items;
-      if (isDark(p.paper) !== isDark(r.paper)) items = items.map(it => flipInk(it, isDark(r.paper)));
+      if (isDark(p.paper) !== isDark(r.paper)) items = items.map(it => flipped.get(it.id) || flipInk(it, isDark(r.paper)));
       // Ragt etwas über das neue Format hinaus, wird alles gleichmäßig verkleinert.
       const bs = items.map(itemBounds);
       const right = Math.max(0, ...bs.map(b => b.x + b.w)), low = Math.max(0, ...bs.map(b => b.y + b.h));
@@ -1843,6 +1861,7 @@ export class Editor {
       { label: 'Neue Folie …', icon: 'slides', run: () => this.addSlide(i) },
       '-',
       { label: 'Bild oder Foto', icon: 'image', run: () => this.insertImage() },
+      { label: 'Formel', icon: 'formula', run: () => this.openFormula() },
       { label: 'Mindmap', icon: 'mindmap', run: () => this.openMap() },
       { label: 'Sticker und Vorlagen', icon: 'star', run: () => this.stickerPanel(anchor) },
       { label: 'Tabelle', icon: 'table', run: () => this.insertTable() },
@@ -1923,6 +1942,7 @@ export class Editor {
   editMap(v, id) {
     const it = v.page.items.find(i => i.id === id);
     if (it?.map) this.openMap(v, it);
+    else if (it?.formula) this.openFormula(v, it);
   }
 
   // Ohne Angabe: neue Mindmap. draft: wiederhergestellter Zwischenstand.
@@ -1952,38 +1972,88 @@ export class Editor {
   }
 
   async saveMap(map, page, item) {
-    const L = layoutMap(map), B = L.bounds;
+    const L = layoutMap(map);
     const file = await lib.storeFile(this.nb.id, await mapPNG(L), 'png', 'mindmap-');
+    // 0.8: Schrift auf dem Papier etwa so groß wie getippter Text
+    const f = this.placeLive(page, item, { file, map }, L.bounds, 0.8, old => layoutMap(old.map).bounds);
+    if (!item && f.w / L.bounds.w < 0.45) toast('Die Mindmap ist groß. Auf einer Seite im Querformat ist sie besser lesbar (⋯, „Papier und Format“).', 5000);
+  }
+
+  // Legt eine Mindmap oder Formel auf die Seite oder ersetzt die vorhandene. B: natürliche Größe, k0: Maßstab für neue.
+  placeLive(page, item, data, B, k0, was) {
     const v = this.views.find(x => x.page === page) || this.currentView();
     const old = item && v.page.items.find(i => i.id === item.id);
     if (!old) {
-      const k = 0.8; // Schrift auf dem Papier etwa so groß wie getippter Text
       this.scrollIntoViewIfNeeded(v);
       if (v !== this.currentView()) this.current = v.index;
-      this.dropIn([{ id: uuid(), type: 'image', frame: { x: 0, y: 0, w: B.w * k, h: B.h * k }, file, map }], B.w * k, B.h * k);
-      const f = v.page.items.at(-1).frame;
-      if (f.w / B.w < 0.45) toast('Die Mindmap ist groß. Auf einer Seite im Querformat ist sie besser lesbar (⋯, „Papier und Format“).', 5000);
-      return;
+      this.dropIn([{ id: uuid(), type: 'image', frame: { x: 0, y: 0, w: B.w * k0, h: B.h * k0 }, ...data }], B.w * k0, B.h * k0, true);
+      const over = v.el.getBoundingClientRect().top + (v.page.items.at(-1).frame.y + v.page.items.at(-1).frame.h) * this.z + 30 - this.scroller.getBoundingClientRect().bottom;
+      if (over > 0) this.scroller.scrollTop += over;
+      return v.page.items.at(-1).frame;
     }
-    // Größe der Schrift und Mitte behalten, aber nicht über den Rand hinaus
-    const S = v.page.size, f = old.frame, was = layoutMap(old.map).bounds;
-    const k = Math.min(f.w / was.w, (S.w - 20) / B.w, (S.h - 20) / B.h), w = B.w * k, hh = B.h * k;
-    const frame = { x: clamp(f.x + f.w / 2 - w / 2, 10, S.w - w - 10), y: clamp(f.y + f.h / 2 - hh / 2, 10, S.h - hh - 10), w, h: hh };
-    this.commit(v, v.page.items, v.page.items.map(i => i === old ? { ...old, frame, file, map } : i), { full: true });
+    // Größe der Schrift behalten. Mindmaps wachsen um die Mitte, Formeln nach rechts. Nie über den Rand hinaus.
+    const S = v.page.size, f = old.frame;
+    const k = Math.min(f.w / was(old).w, (S.w - 20) / B.w, (S.h - 20) / B.h), w = B.w * k, hh = B.h * k;
+    const x = data.formula ? f.x : f.x + f.w / 2 - w / 2;
+    const frame = { x: clamp(x, Math.min(f.x, 10), S.w - w - 10), y: clamp(f.y + f.h / 2 - hh / 2, Math.min(f.y, 10), S.h - hh - 10), w, h: hh };
+    this.commit(v, v.page.items, v.page.items.map(i => i === old ? { ...old, frame, ...data } : i), { full: true });
+    return frame;
   }
 
-  // Wurde Inkleaf mitten in einer Mindmap beendet, liegt noch ein Zwischenstand da.
+  // ---------- Formeln ----------
+  async openFormula(v = null, item = null, draft = null) {
+    if (this.mm || this.mmLoading) return;
+    this.mmLoading = true;
+    try {
+      document.activeElement?.blur?.();
+      closeMenus();
+      this.clearSelection();
+      const { FormulaPad } = await import('./formula.js');
+      if (this.closing) return;
+      const view = v || this.currentView(), page = view?.page;
+      const key = { kind: 'formula', nb: this.nb.id, page: page?.id, item: item?.id || null };
+      this.mm = new FormulaPad({
+        formula: draft || (item && structuredClone(item.formula)), fresh: !item,
+        color: view && this.isDark(view) ? '#ffffff' : '#1a1c24',
+        onSave: formula => this.saveFormula(formula, page, item),
+        onDraft: formula => { try { localStorage.setItem(DRAFT, JSON.stringify({ ...key, formula })); } catch { /* voll oder nicht erlaubt */ } },
+        onClose: keep => { this.mm = null; if (!keep) clearDraft(); },
+      });
+    } catch (e) { console.error(e); this.mm = null; toast('Das Formel-Fenster ließ sich nicht öffnen.'); }
+    finally { this.mmLoading = false; }
+  }
+  async saveFormula(formula, page, item) {
+    const L = layoutFormula(formula);
+    const file = await lib.storeFile(this.nb.id, await formulaPNG(L), 'png', 'formel-');
+    this.placeLive(page, item, { file, formula }, L.bounds, 0.62, old => layoutFormula(old.formula).bounds);
+  }
+  // Schwarze Formeln werden auf dunklem Papier weiß und umgekehrt. Ergebnis: id → neuer Baustein
+  async flipFormulas(items, dark) {
+    const out = new Map();
+    for (const it of items) {
+      if (!it.formula || it.formula.color !== (dark ? '#1a1c24' : '#ffffff')) continue;
+      try {
+        const formula = { ...it.formula, color: dark ? '#ffffff' : '#1a1c24' };
+        out.set(it.id, { ...it, formula, file: await lib.storeFile(this.nb.id, await formulaPNG(layoutFormula(formula)), 'png', 'formel-') });
+      } catch (e) { console.warn(e); }
+    }
+    return out;
+  }
+
+  // Wurde Inkleaf mitten in einer Mindmap oder Formel beendet, liegt noch ein Zwischenstand da.
   async offerDraft() {
     let d;
     try { d = JSON.parse(localStorage.getItem(DRAFT) || 'null'); } catch { d = null; }
     if (!d || d.nb !== this.nb.id || this.closing || this.mm) return;
-    const map = cleanMap(d.map), v = this.views.find(x => x.page.id === d.page), item = v?.page.items.find(i => i.id === d.item && i.map);
-    if (!map) { clearDraft(); return; }
-    const ok = await dialog({ title: 'Mindmap weiter bearbeiten?', text: `Beim letzten Mal war die Mindmap „${map.nodes[0].t.replace(/\n/g, ' ').slice(0, 60)}“ noch nicht fertig. Inkleaf hat den Zwischenstand aufgehoben.`, ok: 'Weiter bearbeiten', cancel: 'Verwerfen' });
+    const fx = d.kind === 'formula', data = fx ? cleanFormula(d.formula) : cleanMap(d.map);
+    const v = this.views.find(x => x.page.id === d.page), item = v?.page.items.find(i => i.id === d.item && (fx ? i.formula : i.map));
+    if (!data) { clearDraft(); return; }
+    const what = fx ? 'eine Formel' : `die Mindmap „${data.nodes[0].t.replace(/\n/g, ' ').slice(0, 60)}“`;
+    const ok = await dialog({ title: `${fx ? 'Formel' : 'Mindmap'} weiter bearbeiten?`, text: `Beim letzten Mal war ${what} noch nicht fertig. Inkleaf hat den Zwischenstand aufgehoben.`, ok: 'Weiter bearbeiten', cancel: 'Verwerfen' });
     if (this.closing) return;
     if (!ok) { clearDraft(); return; }
     if (v) this.scrollToPage(v.index, false);
-    this.openMap(v || null, item || null, map);
+    if (fx) this.openFormula(v || null, item || null, data); else this.openMap(v || null, item || null, data);
   }
 
   // ---------- Sticker und eigene Vorlagen ----------
@@ -2019,8 +2089,8 @@ export class Editor {
     popover(anchor, box, 'wide-pop');
   }
 
-  // Legt Dinge in die Mitte des sichtbaren Bereichs und wählt sie aus.
-  dropIn(items, w, ht) {
+  // Legt Dinge in die Mitte des sichtbaren Bereichs und wählt sie aus. free: nicht auf vorhandene Dinge legen.
+  dropIn(items, w, ht, free = false) {
     const v = this.currentView();
     if (!v) return;
     if (!v.rendered) this.renderView(v);
@@ -2028,7 +2098,14 @@ export class Editor {
     if (k < 1) { items = items.map(i => scaleItem(i, 0, 0, k)); w *= k; ht *= k; }
     const sr = this.scroller.getBoundingClientRect(), r = v.el.getBoundingClientRect();
     const mid = (Math.max(sr.top, r.top) + Math.min(sr.bottom, r.bottom)) / 2;
-    const x = (S.w - w) / 2, y = clamp((mid - r.top) / this.z - ht / 2, 20, Math.max(20, S.h - ht - 20));
+    const x = (S.w - w) / 2;
+    let y = clamp((mid - r.top) / this.z - ht / 2, 20, Math.max(20, S.h - ht - 20));
+    if (free) {
+      const taken = v.page.items.map(itemBounds).filter(b => b.x < x + w && b.x + b.w > x).sort((a, b) => a.y - b.y);
+      let t = y;
+      for (const b of taken) if (b.y < t + ht + 6 && b.y + b.h + 6 > t) t = b.y + b.h + 12;
+      if (t + ht <= S.h - 20) y = t; // kein Platz mehr darunter: Mitte
+    }
     items = items.map(i => moveItem(i, x, y));
     this.commit(v, v.page.items, [...v.page.items, ...items], { full: true });
     this.setTool('lasso');

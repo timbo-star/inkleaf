@@ -499,7 +499,8 @@ export function help() {
       <ul>
         <li>Arbeitsblätter als PDF importieren und direkt darauf schreiben. Fertig? „Als PDF teilen“ schickt es per AirDrop, Mail oder in die Dateien-App.</li>
         <li>Seitenübersicht ${icon('pages', 'inline')}: Seiten springen, duplizieren, Lesezeichen setzen. Ein Vorschaubild kurz halten und ziehen, um Seiten umzusortieren.</li>
-        <li>Unter ${icon('insert', 'inline')} im Heft: Bild, Mindmap, Sticker, eigene Vorlagen, Tabelle, PDF-Seiten oder eine neue Folie einfügen.</li>
+        <li>Unter ${icon('insert', 'inline')} im Heft: Bild, Formel, Mindmap, Sticker, eigene Vorlagen, Tabelle, PDF-Seiten oder eine neue Folie einfügen.</li>
+        <li>Formel ${icon('formula', 'inline')}: mit großen Tasten für Brüche, Wurzeln, Hochzahlen und mehr. Unter „Vorlagen“ stehen fertige Formeln für Mathe, Physik und Chemie. „H₂O“ schaltet auf Chemie um, dann rutschen Zahlen hinter Buchstaben von selbst nach unten.</li>
         <li>Mindmap ${icon('mindmap', 'inline')}: leer, aus einer Vorlage, aus einer Liste oder aus den Überschriften im Heft. Ein Thema antippen und unten „Unterthema“ wählen, zum Umhängen auf ein anderes Thema ziehen. Der grüne Knopf an der Mindmap öffnet sie wieder.</li>
         <li>Unter ⋯: Papier und Format ändern (auch Querformat, Noten, Vokabeln, Wochenplan), Notizen schreiben und den getippten Text als Word-Datei teilen.</li>
         <li>In der Seitenübersicht zeigt „Inhalt“ alle Überschriften als Inhaltsverzeichnis.</li>

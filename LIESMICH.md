@@ -20,6 +20,7 @@ Alles wird nur auf dem Gerät gespeichert, es gibt kein Konto und keinen Server.
 - **Präsentieren:** Folien im Format 16:9 mit fünf Designs und fünf Vorlagen (Titel, Titel und Inhalt, zwei Spalten …). „Präsentieren“ im Menü ⋯ zeigt das Heft im Vollbild: Tippen, Wischen, Tasten oder Klicker blättern, der Pencil ist Laserpointer, Abdeckband lässt sich aufdecken, dazu Notizen, Uhr und schwarzer Bildschirm.
 - **Stifte und Lineal:** Füller (Druck), Kuli (gleichmäßig), Pinsel (starker Druck), Schönschrift (Breite je nach Richtung). Lineal zum Verschieben und Drehen, rastet alle 15° ein.
 - **Sticker und Vorlagen:** 18 Sticker, dazu eigene Vorlagen aus der Lasso-Auswahl. Eigene Vorlagen stecken auch in „Alles sichern“.
+- **Formeln:** Über das Plus im Heft, mit eigenem Tastenfeld (Brüche, Wurzeln, Hoch und Tief, Klammern, Summe, Integral, Grenzwert, Vektoren, Matrizen, Gleichungssysteme, griechische Buchstaben, Zeichen) oder mit einer echten Tastatur (`/` macht einen Bruch, `^` und `_` hoch und tief, `sqrt` eine Wurzel, Enter eine neue Zeile, Gleichheitszeichen stehen untereinander). 34 fertige Formeln für Mathe, Physik und Chemie, Einfügen aus LaTeX, Chemie-Modus. Liegt danach als Bild auf der Seite und bleibt bearbeitbar wie eine Mindmap.
 - **Mindmaps:** Über das Plus im Heft, leer, aus sieben Vorlagen, aus einer eingefügten Liste oder aus den getippten Überschriften (ganzes Heft oder eine Seite). Themen antippen, schreiben, auf ein anderes ziehen zum Umhängen, einklappen, färben. Anordnung als Mindmap, Baum oder Organigramm, sechs Farbwelten. Danach liegt sie als Bild auf der Seite und bleibt bearbeitbar (grüner Knopf an der Ecke). Sie ist in PDF, Word, Präsentation und Vorlagen dabei. Ein Zwischenstand wird aufgehoben, falls Inkleaf mittendrin beendet wird.
 - **Papier und Format:** Hochformat, Querformat oder Folie, für eine Seite oder alle. Zusätzlich Noten, Vokabeln, To-do, Wochenplan und Millimeterpapier.
 - **Inhaltsverzeichnis:** Überschriften und eigene Seitentitel, zum Antippen in der Seitenübersicht und als Gliederung im PDF.
@@ -64,6 +65,7 @@ Wenn sich Dateien der App ändern, vor dem Hochladen `./neue-version.sh` ausfüh
 - `js/richtext.js`: formatierter Text (Aufbau siehe Dateianfang), `js/docx.js`: Word-Datei
 - `js/papers.js`: Papiere, Folien-Designs, Seitenformate und Folien-Vorlagen
 - `js/present.js`, `js/ruler.js`, `js/stickers.js`, `js/outline.js`: Präsentieren, Lineal, Sticker, Inhaltsverzeichnis
+- `js/mathcore.js`, `js/formula.js`: Formeln (Satz ohne fremde Bibliothek, LaTeX-Leser, Tastenfeld). Gespeichert als Bild mit dem Zusatzfeld `formula`
 - `js/mapcore.js`, `js/mindmap.js`: Mindmap (Anordnung und Zeichnung, Bearbeiten-Fenster). Gespeichert als Bild mit dem Zusatzfeld `map`
 - `js/pdfdocs.js`, `js/pdfexport.js`: PDF lesen (pdf.js) und PDF schreiben (eigener Schreiber, Striche und Text als Vektoren)
 - `js/store.js`, `js/db.js`: Speichern in IndexedDB, Import und Export
@@ -73,6 +75,7 @@ Wenn sich Dateien der App ändern, vor dem Hochladen `./neue-version.sh` ausfüh
 
 ## Bekannte Grenzen
 
+- Formeln werden getippt, nicht aus Handschrift erkannt, und Inkleaf rechnet sie nicht aus. In Word und in der Mac-App erscheinen sie als Bild, nicht als Word-Formel. LaTeX wird im üblichen Schulumfang gelesen, unbekannte Befehle erscheinen als Text.
 - Mindmaps haben höchstens 400 Themen. Große werden auf einer Hochformat-Seite klein, dann hilft Querformat. Verbindungspfeile, Prioritäten und Fortschritt gibt es nicht. Handschriftliche Überschriften erkennt „Aus allen Überschriften“ nicht. In der Mac-App erscheint die Mindmap als normales Bild.
 - Druckstärke wird gespeichert. Die Mac-App kennt dieses Feld aber noch nicht und zeigt solche Striche mit gleichmäßiger Breite an.
 - Die Mac-App Blattwerk kann `.inkleaf`-Dateien noch nicht öffnen. Dafür braucht sie eine Importfunktion, die `notebook` als `heft.json` und `files` als Dateien in den Heft-Ordner schreibt.

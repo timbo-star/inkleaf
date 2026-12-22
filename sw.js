@@ -1,11 +1,11 @@
 // Offline-Modus: alle Dateien der App liegen nach dem ersten Besuch auf dem Gerät.
 // Nach jeder Änderung an der App ./neue-version.sh ausführen, damit Geräte die neue Fassung laden.
-const VERSION = 'inkleaf-ff6b6aacef';
+const VERSION = 'inkleaf-fe963520ba';
 const CORE = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/main.js', 'js/db.js', 'js/model.js', 'js/render.js', 'js/pdfdocs.js', 'js/pdfexport.js',
   'js/store.js', 'js/ui.js', 'js/shapes.js', 'js/editor.js', 'js/library.js', 'js/cards.js', 'js/cardsview.js',
-  'js/richtext.js', 'js/papers.js', 'js/outline.js', 'js/ruler.js', 'js/stickers.js', 'js/present.js', 'js/docx.js', 'js/mapcore.js', 'js/mindmap.js',
+  'js/richtext.js', 'js/papers.js', 'js/outline.js', 'js/ruler.js', 'js/stickers.js', 'js/present.js', 'js/docx.js', 'js/mapcore.js', 'js/mindmap.js', 'js/mathcore.js', 'js/formula.js',
   'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/maskable-512.png',
 ];

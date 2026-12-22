@@ -5,6 +5,7 @@
 import { cleanRich, parasOf, HSIZE } from './richtext.js';
 import { BASE, MORE_PAPERS, DESIGNS } from './papers.js';
 import { cleanMap, mapText } from './mapcore.js';
+import { cleanFormula, formulaText } from './mathcore.js';
 
 export const A4 = { w: 595.28, h: 841.89 };
 
@@ -114,8 +115,8 @@ function itemToMac(it) {
   if (it.type === 'text') {
     return { id: it.id, content: { text: { _0: { frame: rect(it.frame), rtf: b64encodeText(toRTF(it)), plain: it.text, ...(it.rich ? { rich: it.rich, webSize: it.size } : {}), ...(it.ph ? { ph: it.ph } : {}) } } } };
   }
-  // Mindmap: für die Mac-App ein ganz normales Bild, die Themen stehen in einem Zusatzfeld.
-  return { id: it.id, content: { image: { _0: { frame: rect(it.frame), file: it.file, ...(it.map ? { map: it.map } : {}) } } } };
+  // Mindmap und Formel: für die Mac-App ein ganz normales Bild, der Inhalt steht in einem Zusatzfeld.
+  return { id: it.id, content: { image: { _0: { frame: rect(it.frame), file: it.file, ...(it.map ? { map: it.map } : {}), ...(it.formula ? { formula: it.formula } : {}) } } } };
 }
 
 function itemFromMac(m) {
@@ -141,8 +142,8 @@ function itemFromMac(m) {
   }
   if (k.image) {
     const t = k.image._0;
-    const map = t.map && cleanMap(t.map);
-    return { id, type: 'image', frame: unrect(t.frame), file: t.file, ...(map ? { map } : {}) };
+    const map = t.map && cleanMap(t.map), formula = t.formula && cleanFormula(t.formula);
+    return { id, type: 'image', frame: unrect(t.frame), file: t.file, ...(map ? { map } : {}), ...(formula ? { formula } : {}) };
   }
   return null;
 }
@@ -272,5 +273,5 @@ export const mimeOf = name => /\.pdf$/i.test(name) ? 'application/pdf' : /\.png$
 
 // Text eines Hefts für die Suche.
 export function searchText(nb) {
-  return nb.pages.map(p => [p.items.map(i => i.type === 'text' ? i.text : i.map ? mapText(i.map) : '').filter(Boolean).join(' '), p.pdfText || '', p.inkText || '', p.title || '', p.notes || ''].join(' '));
+  return nb.pages.map(p => [p.items.map(i => i.type === 'text' ? i.text : i.map ? mapText(i.map) : i.formula ? formulaText(i.formula) : '').filter(Boolean).join(' '), p.pdfText || '', p.inkText || '', p.title || '', p.notes || ''].join(' '));
 }
